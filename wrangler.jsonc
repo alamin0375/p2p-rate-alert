@@ -1,0 +1,12 @@
+// Cloudflare settings. Deploy with: npx wrangler@4 deploy
+{
+  "$schema": "https://unpkg.com/wrangler@4/config-schema.json",
+  "name": "p2p-rate-alert",
+  "main": "server/worker.js",
+  "compatibility_date": "2026-12-01",
+  "build": { "command": "node scripts/build.mjs" },
+  "durable_objects": { "bindings": [{ "name": "RATES", "class_name": "Rates" }] },
+  "exports": { "Rates": { "type": "durable-object", "storage": "sqlite" } },
+  "triggers": { "crons": ["*/15 * * * *"] },
+  "observability": { "enabled": true }
+}

@@ -1,0 +1,268 @@
+// The extension's own logic: running without a server, updating from version 1, connecting.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { DEFAULT_SPEC, HOUR, cleanSpec, seriesKey } from "../shared/core.js";
+import { Local } from "../extension/local.js";
+import { moveAlerts, readAddress } from "../extension/connect.js";
+import { fromVersion1 } from "../extension/upgrade.js";
+import { offer, world } from "./world.mjs";
+
+/** Like chrome.storage.local: keeps copies, never the objects themselves. */
+function memory(data = {}) {
+  const pick = (keys) => Object.fromEntries([keys].flat().filter((k) => k in data).map((k) => [k, structuredClone(data[k])]));
+  return {
+    data,
+    get: async (keys) => pick(keys),
+    set: async (values) => void Object.assign(data, structuredClone(values)),
+    remove: async (keys) => [keys].flat().forEach((k) => delete data[k]),
+  };
+}
+
+function browser({ rate = 133.5, data } = {}) {
+  const b = { now: Date.UTC(2026, 11, 23, 6, 0), rate, down: false, shown: [], requests: 0, store: memory(data) };
+  const fetch = async () => {
+    b.requests++;
+    if (b.down) throw new TypeError("failed");
+    return Response.json({ code: "000000", data: [offer(b.rate), offer(b.rate - 0.1, { name: "Second" })] });
+  };
+  b.restart = (zone = "Asia/Dhaka") => {
+    b.local = new Local({ store: b.store, show: (entry) => b.shown.push(entry), start: { lang: "en", zone, fiat: "BDT" }, fetch, now: () => b.now });
+  };
+  b.restart();
+  b.pass = async (minutes, rate = b.rate, online = true) => {
+    b.rate = rate;
+    const before = b.shown.length;
+    for (let i = 0; i < minutes; i++) {
+      b.now += 60e3;
+      await b.local.round(online);
+    }
+    return b.shown.slice(before).map((e) => `${e.kind}${e.loud ? "!" : ""} ${e.price ?? ""}`.trim());
+  };
+  b.withTarget = async (rate) => {
+    const { watches } = await b.local.api("GET", "/state");
+    const spec = structuredClone(watches[0].spec);
+    spec.rules.target = { ...spec.rules.target, on: true, rate };
+    return b.local.api("POST", "/watch", { id: watches[0].id, spec });
+  };
+  return b;
+}
+
+test("a new user has a working alert at once, in their currency", async () => {
+  const b = browser();
+  await b.pass(1);
+  const state = await b.local.api("GET", "/state");
+  assert.equal(state.watches.length, 1);
+  assert.equal(state.watches[0].spec.fiat, "BDT");
+  assert.equal(state.watches[0].view.price, 133.5);
+  assert.equal(state.cloud, null);
+});
+
+test("times follow the computer's clock", async () => {
+  const b = browser();
+  await b.local.api("POST", "/profile", { quiet: { on: true, from: 1, to: 6 } });
+  b.restart("Asia/Dubai");
+  const { me } = await b.local.api("GET", "/state");
+  assert.deepEqual([me.zone, me.quiet.from], ["Asia/Dubai", 1]);
+});
+
+test("blocking a trader does not repeat a target alert", async () => {
+  const b = browser();
+  await b.withTarget(134);
+  assert.deepEqual(await b.pass(1, 134.1), ["target! 134.1"]);
+  const { watches } = await b.local.api("GET", "/state");
+  const { trader } = watches[0].view.offers[0];
+  const { watches: after } = await b.local.api("POST", "/watch", { id: watches[0].id, spec: { ...watches[0].spec, blocked: [trader] } });
+  assert.equal(after[0].view.price, 134);
+  assert.deepEqual(await b.pass(2), []);
+  assert.equal(b.shown.length, 1);
+});
+
+test("near the target, at the target, and not again in between", async () => {
+  const b = browser({ rate: 133.5 });
+  await b.pass(3);
+  await b.withTarget(134);
+  assert.deepEqual(await b.pass(1, 133.9), ["peak! 133.9"], "a new high, but not close enough yet");
+  assert.deepEqual(await b.pass(1, 133.96), ["near! 133.96"]);
+  assert.deepEqual(await b.pass(5, 133.97), []);
+  assert.deepEqual(await b.pass(1, 134), ["target! 134"]);
+});
+
+test("a rate that does not move is a quiet notice", async () => {
+  const b = browser({ rate: 133.44 });
+  const told = await b.pass(4 * 60);
+  assert.deepEqual(told, ["flat 133.44"]);
+  const { feed, seen } = await b.local.api("GET", "/state");
+  assert.equal(feed[0].loud, false);
+  assert.ok(feed[0].t > seen, "and is marked as new until someone looks");
+  assert.equal((await b.local.api("POST", "/seen")).seen, b.now);
+});
+
+test("everything survives when Chrome stops the background worker", async () => {
+  const b = browser();
+  await b.pass(3);
+  await b.withTarget(134);
+  b.restart();
+  assert.deepEqual(await b.pass(1, 134), ["target! 134"]);
+  b.restart();
+  assert.deepEqual(await b.pass(3, 134), []);
+  const { watches } = await b.local.api("GET", "/state");
+  assert.equal(watches[0].view.day.hi, 134);
+  assert.equal(watches[0].view.day.lo, 133.5);
+});
+
+test("a snoozed alert stays silent but its updates are listed", async () => {
+  const b = browser();
+  await b.pass(2);
+  await b.withTarget(134);
+  const { watches } = await b.local.api("GET", "/state");
+  await b.local.api("POST", "/watch/snooze", { id: watches[0].id, ms: HOUR });
+  assert.deepEqual(await b.pass(1, 134), []);
+  const { feed } = await b.local.api("GET", "/state");
+  assert.equal(feed[0].hush, true);
+});
+
+test("alerts can be added, paused and deleted, up to the limit", async () => {
+  const b = browser();
+  await b.pass(1);
+  const spec = { ...structuredClone(DEFAULT_SPEC), side: "BUY" };
+  const added = await b.local.api("POST", "/watch", { spec });
+  assert.equal(added.watches.length, 2);
+  assert.equal(added.watches[1].view.price, 133.4, "and has a rate straight away: the lowest one, for buying");
+  const paused = await b.local.api("POST", "/watch/pause", { id: added.id, paused: true });
+  assert.equal(paused.watches[1].paused, true);
+  const before = b.requests;
+  await b.pass(1);
+  assert.equal(b.requests - before, 1, "a paused alert is not checked");
+  assert.equal((await b.local.api("POST", "/watch/delete", { id: added.id })).watches.length, 1);
+  for (let i = 1; i < 10; i++) await b.local.api("POST", "/watch", { spec: { ...spec, minOrders: i } });
+  await assert.rejects(b.local.api("POST", "/watch", { spec }), { code: "full" });
+  await assert.rejects(b.local.api("POST", "/watch", { id: 99, spec }), { code: "noAlert" });
+  await assert.rejects(b.local.api("POST", "/watch", { id: 1, spec: { ...spec, minFinish: 200 } }), { code: "badNumber", field: "minFinish" });
+});
+
+test("Binance being down is reported once, but not when this computer is offline", async () => {
+  const b = browser();
+  await b.pass(2);
+  b.down = true;
+  assert.deepEqual(await b.pass(30, b.rate, false), [], "no internet: nothing to report");
+  assert.deepEqual(await b.pass(9), []);
+  assert.deepEqual(await b.pass(20), ["problem!"]);
+  b.down = false;
+  assert.deepEqual(await b.pass(2), ["back"]);
+});
+
+test("a computer that wakes up without internet does not cry wolf", async () => {
+  const b = browser();
+  await b.pass(2);
+  b.down = true;
+  await b.pass(1);
+  b.now += 8 * HOUR; // asleep
+  assert.deepEqual(await b.pass(3), []);
+});
+
+test("rate history of filters nobody uses any more is cleaned up", async () => {
+  const b = browser();
+  await b.pass(1);
+  const [old] = (await b.local.api("GET", "/state")).watches;
+  await b.local.api("POST", "/watch", { id: old.id, spec: { ...old.spec, minOrders: 55 } });
+  const kept = () => Object.keys(b.store.data).filter((k) => k.startsWith("rates ")).length;
+  assert.equal(kept(), 2, "kept for a while, in case you change your mind");
+  b.now += 49 * HOUR;
+  await b.pass(1);
+  assert.equal(kept(), 1);
+});
+
+const V1 = {
+  settings: {
+    configured: true, enabled: true, side: "SELL", asset: "USDT", fiat: "BDT", payTypes: [{ id: "bKash", name: "bKash" }], amount: 20000,
+    merchantOnly: true, minFinish: 95, minOrders: 100, intervalMinutes: 2, alertPeak: true, windowHours: 168, minStep: 0.2,
+    alertTarget: true, target: 134.5, sticky: false, telegram: { token: "1:x", chatId: 5, name: "Sam" },
+  },
+};
+V1.state = {
+  key: "", checkedAt: Date.UTC(2026, 11, 23, 5, 59),
+  track: { buckets: [0, 5, 60].map((m, i) => ({ t: Date.UTC(2026, 11, 23, 4, m), hi: 134 + i / 10, lo: 133.8 + i / 10 })), ref: null, targetHit: false, targetAt: 0 },
+};
+
+test("updating from version 1 keeps the filters, rules, Telegram and history", async () => {
+  const moved = fromVersion1(V1, { lang: "en", zone: "Asia/Dhaka", fiat: "BDT" });
+  assert.deepEqual(moved.prefs, { sticky: false, every: 2 });
+  assert.deepEqual(moved.telegram, V1.settings.telegram);
+  const { spec } = moved.me.watches[0];
+  assert.deepEqual([spec.payTypes[0].id, spec.amount, spec.unit, spec.merchantOnly, spec.minFinish, spec.minOrders], ["bKash", 20000, "fiat", true, 95, 100]);
+  assert.deepEqual([spec.rules.peak.hours, spec.rules.peak.step, spec.rules.target.on, spec.rules.target.rate], [168, 0.2, true, 134.5]);
+
+  const b = browser({ data: structuredClone(moved), rate: 134.1 });
+  assert.deepEqual(await b.pass(1), [], "no false alarm after the update");
+  const [watch] = (await b.local.api("GET", "/state")).watches;
+  assert.equal(watch.view.day.hi, 134.2, "the old high is still known");
+  assert.equal(watch.view.chart.week.length, 4); // three old hours and the rate right now
+});
+
+test("a paused or barely used version 1 updates too", () => {
+  const { me } = fromVersion1({ settings: { ...V1.settings, enabled: false, alertPeak: false, minStep: 0, amount: null } }, { lang: "bn", zone: "Asia/Dhaka" });
+  assert.equal(me.watches[0].paused, true);
+  assert.equal(me.watches[0].spec.rules.peak.on, false);
+  assert.equal(me.watches[0].spec.rules.peak.step, null);
+  assert.equal(me.profile.lang, "bn");
+});
+
+test("server addresses are read the way people paste them", () => {
+  assert.equal(readAddress("rates.me.workers.dev"), "https://rates.me.workers.dev");
+  assert.equal(readAddress(" https://rates.me.workers.dev/setup.html?x=1 "), "https://rates.me.workers.dev");
+  assert.equal(readAddress("http://localhost:8787"), "http://localhost:8787");
+  for (const bad of ["", "hello", "http://rates.me.workers.dev", "javascript:alert(1)", "https://"]) assert.throws(() => readAddress(bad), { code: "badAddress" }, bad);
+});
+
+/** Talks to the real server code the way the extension does. */
+async function signedIn(w, id) {
+  await w.type(id, "/start");
+  const code = "c".repeat(32);
+  await w.type(id, `/start link_${code}`);
+  await w.press(id, `link:${code}`);
+  const { token } = await w.api(`/api/link?code=${code}`);
+  return async (method, path, body) => {
+    const { status, ...answer } = await w.api(`/api${path}`, body, `Bearer ${token}`, method);
+    if (status !== 200) throw Object.assign(new Error(answer.error), { code: answer.error });
+    return answer;
+  };
+}
+
+test("connecting takes this browser's alerts along and drops the unused standard one", async () => {
+  const w = await world();
+  const cloud = await signedIn(w, 7);
+  const b = browser();
+  await b.withTarget(134);
+  await b.local.api("POST", "/watch", { spec: { ...structuredClone(DEFAULT_SPEC), side: "BUY" } });
+  await b.local.api("POST", "/watch/pause", { id: 2, paused: true });
+  await b.local.api("POST", "/profile", { lang: "bn", quiet: { on: true } });
+
+  const mine = await b.local.api("GET", "/state");
+  const after = await moveAlerts(cloud, mine);
+  assert.deepEqual(after.watches.map((x) => seriesKey(x.spec)), mine.watches.map((x) => seriesKey(x.spec)));
+  assert.equal(after.watches[0].spec.rules.target.rate, 134);
+  assert.equal(after.watches[1].paused, true);
+  assert.equal(after.me.lang, "bn");
+  assert.equal(after.me.quiet.on, true);
+  assert.equal((await moveAlerts(cloud, mine)).watches.length, 2, "a second computer with the same alerts adds nothing");
+});
+
+test("connecting an unchanged browser keeps what is on the server", async () => {
+  const w = await world();
+  const cloud = await signedIn(w, 7);
+  await w.type(7, "134.2");
+  const b = browser();
+  const after = await moveAlerts(cloud, await b.local.api("GET", "/state"));
+  assert.ok(after.watches.some((x) => x.spec.rules.target.rate === 134.2));
+});
+
+test("after disconnecting, the alerts go on in this browser", async () => {
+  const b = browser();
+  const spec = cleanSpec({ ...DEFAULT_SPEC, minOrders: 77 });
+  await b.local.replace({ watches: [{ spec, paused: false }], feed: [], seen: 5, me: { lang: "bn", zone: "Asia/Dhaka", quiet: { on: false } } });
+  await b.pass(1);
+  const state = await b.local.api("GET", "/state");
+  assert.equal(state.watches[0].spec.minOrders, 77);
+  assert.equal(state.watches[0].view.price, 133.5);
+  assert.equal(state.me.lang, "bn");
+});

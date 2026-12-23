@@ -1,0 +1,156 @@
+// Turns events from the engine into the texts people read.
+import { HOUR, auto, gain } from "./core.js";
+import { t } from "./words.js";
+
+const locale = (lang) => (lang === "bn" ? "bn-BD-u-nu-latn" : "en-US");
+
+/** As much detail as a rate of this size needs: 0.00012, 1.095, 134.35 or 11,250,000. */
+const detail = (rate) =>
+  rate >= 10000 ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: rate < 1 ? 8 : rate < 10 ? 3 : 2 };
+
+export const fmtRate = (n) => n.toLocaleString("en-US", detail(n));
+
+/** A difference between two rates, e.g. 0.03. Never shows more detail than the rate itself. */
+export const fmtGap = (n, price = 100) => Math.abs(n).toLocaleString("en-US", detail(price));
+
+export const fmtMoney = (n) => n.toLocaleString("en-US", { maximumFractionDigits: n < 100 ? 2 : 0 });
+export const fmtCoin = (n) => n.toLocaleString("en-US", { maximumFractionDigits: n < 1 ? 6 : 2 });
+
+export function fmtTime(lang, zone, at, now) {
+  const options = { hour: "numeric", minute: "2-digit", timeZone: zone };
+  const day = (x) => new Date(x).toLocaleDateString("en-CA", { timeZone: zone });
+  if (day(at) !== day(now)) options.weekday = "short";
+  return new Date(at).toLocaleTimeString(locale(lang), options);
+}
+
+export function fmtSpan(lang, ms) {
+  const minutes = Math.max(1, Math.round(ms / 60e3));
+  if (minutes < 60) return t(lang, "spanMinutes", { m: minutes });
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m && h < 10 ? t(lang, "spanBoth", { h, m }) : t(lang, "spanHours", { h: m >= 30 ? h + 1 : h });
+}
+
+/** What the user's amount is worth at this price, or null if they set no amount. */
+export function worth({ amount, unit, asset, fiat }, price) {
+  if (!amount || !price) return null;
+  return unit === "asset"
+    ? { coin: amount, money: amount * price, text: `${fmtCoin(amount)} ${asset} = ${fmtMoney(amount * price)} ${fiat}` }
+    : { coin: amount / price, money: amount, text: `${fmtMoney(amount)} ${fiat} = ${fmtCoin(amount / price)} ${asset}` };
+}
+
+/**
+ * A feed entry holds everything its text needs, so it still reads right after
+ * the alert it came from is changed or deleted.
+ */
+export function entryFrom(watch, events, { offer, day, loud, now }) {
+  const { side, asset, fiat, amount, unit, name } = watch.spec;
+  return {
+    t: now,
+    watch: watch.id,
+    kind: events[0].kind,
+    loud,
+    price: offer.price,
+    pair: { side, asset, fiat, amount, unit, name },
+    events,
+    day: day && { hi: day.hi, lo: day.lo },
+    offer: { id: offer.id, trader: offer.trader, methods: offer.methods.slice(0, 3), min: offer.min, max: offer.max },
+  };
+}
+
+function eventLine(lang, zone, entry, e) {
+  const { side, fiat } = entry.pair;
+  const sell = side === "SELL";
+  const at = entry.price;
+  switch (e.kind) {
+    case "target":
+      return t(lang, "lineTarget", { target: fmtRate(e.target) });
+    case "lone":
+    case "loneTarget": {
+      const text = t(lang, sell ? "lineLoneSell" : "lineLoneBuy", { rate: fmtRate(e.next) });
+      return e.target ? `${t(lang, "lineTarget", { target: fmtRate(e.target) })} ${text}` : text;
+    }
+    case "near":
+      return t(lang, sell ? "lineNearSell" : "lineNearBuy", { gap: fmtGap(e.gap, at), target: fmtRate(e.target) });
+    case "peak":
+      return t(lang, "linePeak", { was: fmtRate(e.was) });
+    case "drop":
+      return t(lang, sell ? "lineDropSell" : "lineDropBuy", {
+        by: fmtGap(gain(side, e.from, at), at),
+        from: fmtRate(e.from),
+        time: fmtTime(lang, zone, e.fromAt, entry.t),
+      });
+    case "flat": {
+      const text = t(lang, "lineFlat", { time: fmtSpan(lang, e.ms), band: fmtGap(e.band, at), fiat });
+      const best = entry.day && (sell ? entry.day.hi : entry.day.lo);
+      return best ? `${text} ${t(lang, sell ? "lineDayHigh" : "lineDayLow", { rate: fmtRate(best), fiat })}` : text;
+    }
+    default:
+      return "";
+  }
+}
+
+function eventTitle(lang, entry, e) {
+  const sell = entry.pair.side === "SELL";
+  const vars = { price: fmtRate(entry.price), fiat: entry.pair.fiat };
+  switch (e.kind) {
+    case "target":
+      return t(lang, "alertTarget", vars);
+    case "near":
+      return t(lang, "alertNear", vars);
+    case "lone":
+    case "loneTarget":
+      return t(lang, "alertLone", vars);
+    case "peak":
+      return t(lang, sell ? "alertPeakSell" : "alertPeakBuy", { ...vars, window: t(lang, `window${e.hours}`) });
+    case "drop":
+      return t(lang, sell ? "alertDropSell" : "alertDropBuy", vars);
+    default:
+      return t(lang, "alertFlat", vars);
+  }
+}
+
+/** { title, lines, offer } for one feed entry, in the reader's language and time zone. */
+export function describe(lang, zone, entry) {
+  if (entry.kind === "problem") return { title: t(lang, "alertProblem"), lines: [t(lang, "lineProblem")], offer: [] };
+  if (entry.kind === "back") return { title: t(lang, "alertBack"), lines: [t(lang, "lineBack")], offer: [] };
+  if (entry.kind === "test") {
+    return { title: t(lang, entry.loud ? "alertTest" : "alertTestQuiet"), lines: [t(lang, entry.loud ? "lineTest" : "lineTestQuiet")], offer: [] };
+  }
+  const { pair, offer, events, price } = entry;
+  const lines = events.map((e) => eventLine(lang, zone, entry, e));
+  const value = worth(pair, price);
+  if (value) lines.push(value.text);
+  return {
+    title: eventTitle(lang, entry, events[0]),
+    lines,
+    offer: [
+      `${offer.trader} · ${offer.methods.join(", ")}`,
+      t(lang, "lineLimit", { min: fmtMoney(offer.min), max: fmtMoney(offer.max), fiat: pair.fiat }),
+    ],
+  };
+}
+
+/** "Sell USDT for BDT", or the name the user gave the alert. */
+export const watchTitle = (lang, { side, asset, fiat, name }) =>
+  name || t(lang, side === "SELL" ? "pairSell" : "pairBuy", { asset, fiat });
+
+/** Where a target starts to count, e.g. 133.95 for a target of 134. */
+export function targetFrom({ side, rules: { target } }) {
+  const near = target.near ?? auto("near", target.rate);
+  return side === "SELL" ? target.rate - near : target.rate + near;
+}
+
+/** What this alert watches for, one short text per rule that is on. */
+export function ruleTexts(lang, spec, price) {
+  const { target, peak, drop, flat } = spec.rules;
+  const way = spec.side === "SELL" ? "Sell" : "Buy";
+  const at = price ?? target.rate ?? 100;
+  const all = [
+    [target, () => t(lang, "ruleTarget", { rate: fmtRate(target.rate), from: fmtRate(targetFrom(spec)) })],
+    [peak, () => t(lang, `rulePeak${way}`, { window: t(lang, `window${peak.hours}`) })],
+    [drop, () => t(lang, `ruleDrop${way}`, { by: fmtGap(drop.by ?? auto("drop", at), at) })],
+    [flat, () => t(lang, "ruleFlat", { time: fmtSpan(lang, flat.hours * HOUR) })],
+  ];
+  return all.filter(([rule]) => rule.on).map(([rule, text]) => (rule.loud ? text() : t(lang, "ruleQuiet", { rule: text() })));
+}

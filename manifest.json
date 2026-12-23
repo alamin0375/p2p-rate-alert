@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "P2P Rate Alert",
+  "version": "2.0.0",
+  "description": "Tells you when the Binance P2P rate is high, close to your target, or starting to fall. No Binance login. Unofficial.",
+  "minimum_chrome_version": "120",
+  "permissions": ["alarms", "notifications", "offscreen", "storage"],
+  "host_permissions": ["https://p2p.binance.com/*", "https://api.telegram.org/*"],
+  "background": { "service_worker": "extension/background.js", "type": "module" },
+  "action": { "default_popup": "extension/popup.html", "default_title": "P2P Rate Alert" },
+  "options_ui": { "page": "extension/page.html", "open_in_tab": true },
+  "icons": { "16": "extension/icons/16.png", "32": "extension/icons/32.png", "48": "extension/icons/48.png", "128": "extension/icons/128.png" }
+}

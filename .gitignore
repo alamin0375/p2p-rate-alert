@@ -1,0 +1,14 @@
+# Made by the tools, not needed here
+node_modules/
+dist/
+.wrangler/
+
+# Never publish these: they can hold tokens, or people's names and alerts
+.env*
+.dev.vars*
+*.db
+*.db-*
+*.sqlite*
+*.pem
+*.key
+*.log

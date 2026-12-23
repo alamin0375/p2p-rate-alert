@@ -1,0 +1,447 @@
+// The part that never sleeps: keeps everyone's alerts, checks the rates every
+// minute and delivers what the rules find. Runs on Cloudflare (worker.js) or on
+// any computer that stays on (node.js); both hand it a small SQLite database.
+import {
+  DEFAULT_PROFILE, DEFAULT_SPEC, HOUR, MAX_WATCHES, carryState, cleanProfile, cleanSpec, heldUntil, seriesKey,
+} from "../shared/core.js";
+import { Market } from "../shared/market.js";
+import { applyOffers, outage } from "../shared/step.js";
+import { describe } from "../shared/alerts.js";
+import { alertMessage, digestMessage } from "../shared/messages.js";
+import { newPushKeys, sendPush } from "./push.js";
+import { Telegram } from "../shared/telegram.js";
+
+const TICK = 60e3;
+const IDLE = 10 * 60e3;
+const FEED = 60;
+
+// Cloudflare's free plan allows 50 outgoing requests per run and 100,000 saved
+// rows a day. These keep a round below that; whatever is left goes into the next.
+const RATE_REQUESTS = 34;
+const MESSAGES = 14;
+const SAVES_PER_DAY = 85000;
+const SAVES_PER_WATCH = 40; // what the messages of one alert cost on a busy day
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS config (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY,             -- Telegram user
+  status TEXT NOT NULL,               -- ok, waiting for the owner, blocked by the owner, gone (stopped the bot)
+  name TEXT NOT NULL,
+  profile TEXT NOT NULL,
+  feed TEXT NOT NULL DEFAULT '[]',    -- latest updates, newest first
+  seen INTEGER NOT NULL DEFAULT 0,    -- time of the newest update they have looked at
+  created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS series (   -- one price history per set of filters, shared by everyone who uses it
+  id INTEGER PRIMARY KEY, key TEXT NOT NULL, spec TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}', checked INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS watches (
+  id INTEGER PRIMARY KEY, user INTEGER NOT NULL, series INTEGER NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL DEFAULT '{}',
+  paused INTEGER NOT NULL DEFAULT 0, snooze INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS watches_user ON watches (user);
+CREATE TABLE IF NOT EXISTS outbox (   -- kind: chat, held (quiet hours) or push
+  id INTEGER PRIMARY KEY, user INTEGER NOT NULL, kind TEXT NOT NULL, due INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, entry TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user INTEGER NOT NULL, label TEXT NOT NULL, created INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS codes (code TEXT PRIMARY KEY, kind TEXT NOT NULL, data TEXT NOT NULL, expires INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS push (endpoint TEXT PRIMARY KEY, user INTEGER NOT NULL, keys TEXT NOT NULL) WITHOUT ROWID;
+`;
+
+/** An answer the caller should see, with a code the app can turn into words. */
+export class ApiError extends Error {
+  constructor(status, code) {
+    super(code);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+const readWatch = (row) => ({ ...row, spec: JSON.parse(row.spec), state: JSON.parse(row.state), paused: Boolean(row.paused) });
+const readUser = (row) => row && { ...row, profile: JSON.parse(row.profile) };
+
+export class Engine {
+  /**
+   * db.all(sql, ...values) runs one statement and returns its rows; db.exec(sql) runs several.
+   * wake(time) asks for `tick` to be called at that time.
+   */
+  constructor({ db, wake, fetch, now = Date.now, telegramBase, log = console }) {
+    Object.assign(this, { db, wake, now, telegramBase, log });
+    this.fetch = (url, init) => fetch(url, { ...init, headers: { "user-agent": "p2p-rate-alert/2.0", ...init.headers } });
+    this.sending = Promise.resolve();
+    this.hits = new Map();
+    db.exec(SCHEMA);
+  }
+
+  one(sql, ...values) {
+    return this.db.all(sql, ...values)[0];
+  }
+
+  config(key) {
+    const row = this.one("SELECT v FROM config WHERE k = ?", key);
+    return row && JSON.parse(row.v);
+  }
+
+  setConfig(key, value) {
+    this.db.all("INSERT INTO config (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", key, JSON.stringify(value));
+  }
+
+  /** { token, id, name, url, secret } once the bot is set up. */
+  get bot() {
+    return this.config("bot");
+  }
+
+  telegram(token = this.bot?.token) {
+    return new Telegram(token, { fetch: this.fetch, base: this.telegramBase });
+  }
+
+  /** Allows `limit` calls a minute per key. */
+  allow(key, limit) {
+    const now = this.now();
+    if (this.hits.size > 2000) this.hits.clear();
+    const recent = (this.hits.get(key) ?? []).filter((at) => at > now - 60e3);
+    this.hits.set(key, recent);
+    return recent.length < limit && Boolean(recent.push(now));
+  }
+
+  // -------------------------------------------------------------- People and alerts
+
+  user(id) {
+    return readUser(this.one("SELECT * FROM users WHERE id = ?", id));
+  }
+
+  addUser({ id, first_name, username, language_code }, status) {
+    const home = this.config("home") ?? {};
+    const profile = cleanProfile({ lang: language_code?.startsWith("bn") ? "bn" : "en", zone: home.zone });
+    const name = String(first_name || username || id).slice(0, 60);
+    this.db.all(
+      "INSERT INTO users (id, status, name, profile, created) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
+      id, status, name, JSON.stringify(profile), this.now(),
+    );
+    return this.user(id);
+  }
+
+  setStatus(id, status) {
+    this.db.all("UPDATE users SET status = ? WHERE id = ?", status, id);
+    this.reload(id);
+  }
+
+  saveProfile(user, patch) {
+    const profile = cleanProfile(patch, { ...DEFAULT_PROFILE, ...user.profile });
+    if (JSON.stringify(profile) !== JSON.stringify(user.profile)) {
+      this.db.all("UPDATE users SET profile = ? WHERE id = ?", JSON.stringify(profile), user.id);
+    }
+    return { ...user, profile };
+  }
+
+  isOwner(id) {
+    return this.config("owner") === id;
+  }
+
+  watches(userId) {
+    return this.db.all("SELECT * FROM watches WHERE user = ? ORDER BY id", userId).map(readWatch);
+  }
+
+  /** The alert, but only if it belongs to this person. */
+  watch(userId, id) {
+    const row = this.one("SELECT * FROM watches WHERE id = ? AND user = ?", id, userId);
+    if (!row) throw new ApiError(404, "noAlert");
+    return readWatch(row);
+  }
+
+  defaultSpec() {
+    return { ...DEFAULT_SPEC, fiat: this.config("home")?.fiat ?? DEFAULT_SPEC.fiat };
+  }
+
+  /** Creates or changes an alert and returns its id. */
+  saveWatch(userId, { id, spec }) {
+    const clean = cleanSpec(spec);
+    const key = seriesKey(clean);
+    const old = id && this.watch(userId, id);
+    if (!old && this.one("SELECT COUNT(*) AS n FROM watches WHERE user = ?", userId).n >= MAX_WATCHES) throw new ApiError(409, "full");
+    const series =
+      this.one("SELECT id FROM series WHERE key = ?", key)?.id ??
+      this.one("INSERT INTO series (key, spec) VALUES (?, ?) RETURNING id", key, JSON.stringify(clean)).id;
+    const saved = JSON.stringify(clean);
+    const { id: savedId } = old
+      ? this.one("UPDATE watches SET series = ?, spec = ?, state = ? WHERE id = ? RETURNING id", series, saved, JSON.stringify(carryState(old.spec, clean, old.state)), id)
+      : this.one("INSERT INTO watches (user, series, spec) VALUES (?, ?, ?) RETURNING id", userId, series, saved);
+    this.reload(userId);
+    return savedId;
+  }
+
+  deleteWatch(userId, id) {
+    this.watch(userId, id);
+    this.db.all("DELETE FROM watches WHERE id = ?", id);
+    this.reload(userId);
+  }
+
+  setPaused(userId, id, paused) {
+    this.watch(userId, id);
+    this.db.all("UPDATE watches SET paused = ?, snooze = 0 WHERE id = ?", paused ? 1 : 0, id);
+    this.reload(userId);
+  }
+
+  snooze(userId, id, ms) {
+    this.watch(userId, id);
+    this.db.all("UPDATE watches SET snooze = ? WHERE id = ?", ms ? this.now() + ms : 0, id);
+    this.reload(userId);
+  }
+
+  /** Removes a person and everything about them. */
+  forget(userId) {
+    for (const table of ["watches", "outbox", "sessions", "push"]) this.db.all(`DELETE FROM ${table} WHERE user = ?`, userId);
+    this.db.all("DELETE FROM users WHERE id = ?", userId);
+    this.reload(userId);
+  }
+
+  /**
+   * Alerts that are switched on, by id. Kept in memory, because reading everyone's
+   * alerts from the database every minute would use up the free plan.
+   */
+  get active() {
+    this.activeWatches ??= new Map(this.loadActive().map((w) => [w.id, w]));
+    return this.activeWatches;
+  }
+
+  loadActive(where = "", ...values) {
+    const rows = this.db.all(`SELECT w.* FROM watches w JOIN users u ON u.id = w.user WHERE w.paused = 0 AND u.status = 'ok' ${where}`, ...values);
+    return rows.map(readWatch);
+  }
+
+  /** Has to follow every change to a person or their alerts. */
+  reload(userId) {
+    for (const [id, watch] of this.active) if (watch.user === userId) this.active.delete(id);
+    for (const watch of this.loadActive("AND w.user = ?", userId)) this.active.set(watch.id, watch);
+    if (this.active.size) this.wakeBy(this.now() + TICK);
+  }
+
+  /** Makes sure the next round starts no later than this. */
+  wakeBy(time) {
+    if (this.nextWake <= time && this.nextWake > this.now() - TICK) return;
+    this.nextWake = time;
+    this.wake(time);
+  }
+
+  /** { track, offers, skipped, checkedAt, error } */
+  series(id) {
+    return JSON.parse(this.one("SELECT data FROM series WHERE id = ?", id)?.data ?? "{}");
+  }
+
+  // -------------------------------------------------------------- Checking rates
+
+  /** Looks up a rate right now if we have none that is fresh, e.g. just after an alert was changed. */
+  async refresh(watch) {
+    const row = this.one("SELECT id, spec, checked FROM series WHERE id = ?", watch.series);
+    if (row.checked < this.now() - 1.5 * TICK) await this.check([row], 5);
+    return this.series(watch.series);
+  }
+
+  /** Offers for filters that are not saved yet. */
+  async preview(spec) {
+    const clean = cleanSpec({ ...spec, rules: undefined });
+    const known = this.one("SELECT data, checked FROM series WHERE key = ?", seriesKey(clean));
+    if (known?.checked > this.now() - 1.5 * TICK) {
+      const { offers, skipped, error } = JSON.parse(known.data);
+      if (!error && offers) return { side: clean.side, offers, skipped };
+    }
+    return new Market({ fetch: this.fetch, budget: 5 }).offers(clean);
+  }
+
+  async check(rows, budget) {
+    const started = this.now();
+    const market = new Market({ fetch: this.fetch, budget });
+    const queue = [...rows];
+    const results = [];
+    const worker = async () => {
+      for (let row = queue.shift(); row; row = queue.shift()) {
+        const result = { row };
+        try {
+          result.found = await market.offers(JSON.parse(row.spec));
+        } catch (e) {
+          result.error = e.message;
+        }
+        results.push(result);
+      }
+    };
+    await Promise.all(Array.from({ length: 5 }, worker));
+    this.apply(results.filter((r) => r.error !== "budget"), started);
+    return results;
+  }
+
+  /**
+   * No waiting in here, so nobody can change an alert halfway through.
+   * Remembers when the round started, so a slow answer does not delay the next round.
+   */
+  apply(results, started) {
+    const now = this.now();
+    const followers = Map.groupBy(this.active.values(), (watch) => watch.series);
+    for (const { row, found, error } of results) {
+      const before = this.series(row.id);
+      const step = found ? applyOffers(before, found, followers.get(row.id) ?? [], now) : { series: { ...before, error }, results: [] };
+      this.db.all("UPDATE series SET data = ?, checked = ? WHERE id = ?", JSON.stringify(step.series), started, row.id);
+      for (const { watch, state, entries } of step.results) {
+        const text = JSON.stringify(state);
+        if (text !== JSON.stringify(watch.state)) this.db.all("UPDATE watches SET state = ? WHERE id = ?", text, watch.id);
+        watch.state = state;
+        for (const entry of entries) this.notify(watch.user, entry, watch.snooze > now);
+      }
+    }
+  }
+
+  /** Tells people once if Binance has been unreachable for a while, and again when it is back. */
+  watchBinance(results) {
+    const tried = results.filter((r) => r.error !== "budget");
+    if (!tried.length) return;
+    const before = this.config("down") ?? null;
+    const { down, tell } = outage(before, tried.every((r) => r.error), this.now());
+    if (before || down) this.setConfig("down", down);
+    if (!tell) return;
+    for (const user of new Set([...this.active.values()].map((w) => w.user))) {
+      this.notify(user, { t: this.now(), kind: tell, loud: tell === "problem" });
+    }
+  }
+
+  /** One round. Always asks to be woken again, whatever happens. */
+  async tick() {
+    const start = this.now();
+    let next = start + IDLE;
+    try {
+      const wanted = new Set([...this.active.values()].map((w) => w.series));
+      const rows = this.db.all("SELECT id, spec, checked FROM series ORDER BY checked").filter((r) => wanted.has(r.id));
+      if (rows.length) {
+        const saves = Math.max(SAVES_PER_DAY - SAVES_PER_WATCH * this.active.size, SAVES_PER_DAY / 4);
+        const pause = Math.max(TICK, ((rows.length + 2) * 24 * HOUR) / saves);
+        const results = await this.check(rows.filter((r) => r.checked <= start - pause + 5000), RATE_REQUESTS);
+        this.watchBinance(results);
+        next = results.some((r) => r.error === "budget") ? start : start + pause;
+      }
+      next = Math.min(next, await this.flush());
+      this.tidy(start);
+    } catch (e) {
+      this.log.error("round failed:", e?.message);
+      next = start + TICK;
+    }
+    this.nextWake = Math.max(next, this.now() + 1000);
+    this.wake(this.nextWake);
+  }
+
+  /** Once an hour, forgets expired codes and histories nobody has used for two days. */
+  tidy(now) {
+    if ((this.config("tidied") ?? 0) > now - HOUR) return;
+    this.setConfig("tidied", now);
+    this.db.all("DELETE FROM codes WHERE expires < ?", now);
+    this.db.all("DELETE FROM series WHERE checked < ? AND id NOT IN (SELECT series FROM watches)", now - 48 * HOUR);
+  }
+
+  // -------------------------------------------------------------- Delivering
+
+  /**
+   * Every update goes into the person's feed. Loud ones also go to Telegram, now or
+   * after their quiet hours. Quiet ones never do; they only reach browsers that asked.
+   */
+  notify(userId, entry, snoozed = false) {
+    const user = this.user(userId);
+    const now = this.now();
+    const until = heldUntil(user.profile, entry, now);
+    const hush = snoozed || Boolean(until);
+    const feed = [hush ? { ...entry, hush } : entry, ...JSON.parse(user.feed)].slice(0, FEED);
+    this.db.all("UPDATE users SET feed = ? WHERE id = ?", JSON.stringify(feed), userId);
+
+    const add = (kind, due) =>
+      this.db.all("INSERT INTO outbox (user, kind, due, entry) VALUES (?, ?, ?, ?)", userId, kind, due, JSON.stringify(entry));
+    if (snoozed) return;
+    if (entry.loud) add(until ? "held" : "chat", until ?? now);
+    else if (!until && this.one("SELECT 1 FROM push WHERE user = ? LIMIT 1", userId)) add("push", now);
+  }
+
+  /** Sends what is due, one batch at a time. Returns when the next message is due. */
+  flush(limit = MESSAGES) {
+    this.sending = this.sending.catch(() => {}).then(() => this.sendDue(limit));
+    return this.sending;
+  }
+
+  async sendDue(limit) {
+    if (!this.bot) return Infinity;
+    const rows = this.db.all(
+      "SELECT o.*, u.status, u.profile FROM outbox o JOIN users u ON u.id = o.user WHERE o.due <= ? ORDER BY o.id LIMIT 200",
+      this.now(),
+    );
+    const groups = new Map();
+    for (const row of rows) {
+      const key = row.kind === "held" ? `held ${row.user}` : row.id;
+      groups.set(key, [...(groups.get(key) ?? []), row]);
+    }
+    await Promise.all([...groups.values()].slice(0, limit).map((group) => this.sendGroup(group)));
+    const next = this.one("SELECT MIN(due) AS due FROM outbox").due ?? Infinity;
+    if (next < Infinity) this.wakeBy(Math.max(next, this.now() + 1000));
+    return next;
+  }
+
+  async sendGroup(rows) {
+    const { user, kind, status, tries } = rows[0];
+    const profile = JSON.parse(rows[0].profile);
+    const entries = rows.map((r) => JSON.parse(r.entry));
+    const done = () => rows.forEach((r) => this.db.all("DELETE FROM outbox WHERE id = ?", r.id));
+    if (status !== "ok") return done();
+    try {
+      if (kind === "push") await this.sendQuiet(user, profile, entries[0]);
+      else {
+        const app = this.bot.url;
+        const now = this.now();
+        const content = kind === "held" ? digestMessage(profile, entries, { t: now, price: this.priceFor(entries) }, app) : alertMessage(profile, entries[0], app);
+        await this.telegram().call("sendMessage", { chat_id: user, ...content });
+      }
+      done();
+    } catch (e) {
+      if (e.code === 403) {
+        this.setStatus(user, "gone"); // they stopped the bot
+        done();
+      } else if (e.code === 400 || tries >= 6) {
+        this.log.error("message dropped:", e.message);
+        done();
+      } else {
+        const due = this.now() + (e.retryAfter ?? 15 * 2 ** tries) * 1000;
+        rows.forEach((r) => this.db.all("UPDATE outbox SET tries = tries + 1, due = ? WHERE id = ?", due, r.id));
+      }
+    }
+  }
+
+  priceFor(entries) {
+    const id = entries.find((e) => e.watch)?.watch;
+    const row = id && this.one("SELECT series FROM watches WHERE id = ?", id);
+    return row ? this.series(row.series).offers?.[0]?.price : null;
+  }
+
+  async pushKeys() {
+    let keys = this.config("push");
+    if (!keys) {
+      keys = await newPushKeys();
+      this.setConfig("push", keys);
+    }
+    return keys;
+  }
+
+  async sendQuiet(user, { lang, zone }, entry) {
+    const { title, lines } = describe(lang, zone, entry);
+    const keys = await this.pushKeys();
+    const targets = this.db.all("SELECT endpoint, keys FROM push WHERE user = ? LIMIT 3", user);
+    await Promise.all(
+      targets.map(async ({ endpoint, keys: theirs }) => {
+        const wanted = await sendPush(this.fetch, { endpoint, ...JSON.parse(theirs) }, { title, body: lines.join("\n") }, keys, this.bot.url, this.now());
+        if (!wanted) this.db.all("DELETE FROM push WHERE endpoint = ?", endpoint);
+      }),
+    );
+  }
+
+  /** Sends a message right away, as an answer to something the person just did. */
+  async say(userId, content) {
+    try {
+      await this.telegram().call("sendMessage", { chat_id: userId, ...content });
+    } catch (e) {
+      if (e.code === 403) this.setStatus(userId, "gone");
+      else this.log.error("answer not sent:", e.message);
+    }
+  }
+}
