@@ -34,7 +34,7 @@ Binance P2P-এর রেট যখন সবচেয়ে ভালো, ত�
 
 Windows, Mac আর Linux-এ চলে। Chrome, Edge, Brave বা Chromium দিয়ে বানানো অন্য ব্রাউজার লাগবে। ফোনের জন্য টেলিগ্রাম বট ব্যবহার করুন।
 
-1. [এক্সটেনশনটা ডাউনলোড করুন](https://github.com/alamin0375/p2p-rate-alert/releases/latest/download/p2p-rate-alert-extension.zip)।
+1. [এক্সটেনশনটা ডাউনলোড করুন](https://github.com/alamin0375/p2p-rate-alert/raw/main/download/p2p-rate-alert-extension.zip)।
 2. জিপ ফাইলটা খুলুন। Windows-এ ফাইলের ওপর রাইট ক্লিক করে **Extract All** চাপুন। Mac-এ ডাবল ক্লিক করুন।
 3. `p2p-rate-alert` ফোল্ডারটা এমন জায়গায় রাখুন যেখানে সবসময় থাকবে, যেমন Documents। Chrome প্রতিবার ওখান থেকেই চালায়, তাই পরে মুছবেন না।
 4. নতুন ট্যাবে `chrome://extensions` লিখে খুলুন। (Edge হলে `edge://extensions`।)

@@ -2,7 +2,7 @@
 
 **Tells you when the Binance P2P rate is at its best, so you don't have to keep looking. No Binance login.**
 
-[**Download the Chrome extension**](https://github.com/alamin0375/p2p-rate-alert/releases/latest/download/p2p-rate-alert-extension.zip) · [How to use it](docs/guide.md) · [বাংলা গাইড](docs/guide.bn.md)
+[**Download the Chrome extension**](https://github.com/alamin0375/p2p-rate-alert/raw/main/download/p2p-rate-alert-extension.zip) · [How to use it](docs/guide.md) · [বাংলা গাইড](docs/guide.bn.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/rates-dark.png">
@@ -40,7 +40,7 @@ You can use both. Once connected, the extension and the bot share the same alert
 
 It works on Windows, Mac and Linux, in Chrome, Edge, Brave and other browsers built on Chromium. On a phone, use the Telegram bot.
 
-1. [Download the extension](https://github.com/alamin0375/p2p-rate-alert/releases/latest/download/p2p-rate-alert-extension.zip).
+1. [Download the extension](https://github.com/alamin0375/p2p-rate-alert/raw/main/download/p2p-rate-alert-extension.zip).
 2. Unpack the file. On Windows, right-click it and choose **Extract All**. On a Mac, double-click it.
 3. Move the `p2p-rate-alert` folder to a place where it can stay, for example Documents. Chrome reads it from there every time, so don't delete it later.
 4. Open `chrome://extensions` in a new tab. (In Edge: `edge://extensions`.)
@@ -139,6 +139,7 @@ No framework, no build step for the extension: this folder is the extension, so 
 | `app/` | The screens, used by the extension, the Telegram app and the website |
 | `extension/` | What only the extension needs: background checks, pop-ups, sounds |
 | `server/` | The bot and the server, for Cloudflare Workers (`worker.js`) or Node (`node.js`) |
+| `download/` | The finished files that people download |
 | `tests/` | The tests. They need no network. |
 
 ```bash
@@ -146,10 +147,10 @@ npm test
 ```
 
 ```bash
-npm run build
+npm run pack
 ```
 
-The build writes the extension's zip file and the packed web app to `dist/`. To deploy from the command line, run `npm install`, then `npm run deploy`.
+`npm run pack` writes the extension's zip file to `download/`. Run it after every change, because a test checks that the download holds exactly the code in this repository. To deploy the server from the command line, run `npm install`, then `npm run deploy`.
 
 Ideas and fixes are welcome as issues and pull requests. All texts exist in English and Bangla, so a new text needs both.
 

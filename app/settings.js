@@ -130,7 +130,7 @@ function extension(app, cloud) {
     app.t("extTitle"),
     h("p", {}, app.t("extHint")),
     h("p", { class: "code" }, cloud.url),
-    row(button(app.t("copyAddress"), () => app.copy(cloud.url), { kind: "outline", lead: "copy" }), link(app.t("extGet"), `${PROJECT}/releases/latest`, { kind: "btn text" })),
+    row(button(app.t("copyAddress"), () => app.copy(cloud.url), { kind: "outline", lead: "copy" }), link(app.t("extGet"), `${PROJECT}#install-the-chrome-extension`, { kind: "btn text" })),
   );
 }
 
