@@ -14,6 +14,7 @@ export function settings(app) {
     h(
       "div",
       { class: "settings" },
+      app.host.update && newVersion(app, app.host.update),
       app.host.connection?.(app),
       cloud && share(app, cloud),
       owner && people(app, owner),
@@ -29,6 +30,10 @@ export function settings(app) {
 }
 
 const row = (...parts) => h("div", { class: "row" }, parts);
+
+function newVersion(app, version) {
+  return card(app.t("newVersion", { version }), h("p", {}, app.t("newVersionHint")), row(link(app.t("newVersionGet"), `${PROJECT}#update-to-a-new-version`, { kind: "btn primary" })));
+}
 
 function share(app, cloud) {
   return card(

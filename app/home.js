@@ -1,14 +1,16 @@
 // The Rates screen.
 import { DOLLARS, auto } from "../shared/core.js";
-import { fmtCoin, fmtGap, fmtMoney, fmtRate, fmtSpan, fmtTime, watchTitle, worth } from "../shared/alerts.js";
+import { amountText, fmtCoin, fmtGap, fmtMoney, fmtRate, fmtSpan, fmtTime, partOfDay, partStart, rankText, watchTitle, worth } from "../shared/alerts.js";
 import { marketUrl, offerUrl } from "../shared/market.js";
 import { chartTable, dayChart, rateChart } from "./chart.js";
 import { button, choice, link, number, pill, round } from "./controls.js";
 import { h, icon } from "./dom.js";
-import { edit } from "./alerts.js";
+import { edit } from "./editor.js";
+import { isNew, welcome } from "./welcome.js";
 
 export function home(app) {
   const { watch } = app;
+  if (isNew(app)) return welcome(app);
   if (!watch) {
     return h("div", { class: "empty" }, icon("alerts"), h("h1", {}, app.t("noAlerts")), h("p", {}, app.t("noAlertsHint")), button(app.t("newAlert"), () => edit(app, null), { kind: "primary", lead: "plus" }));
   }
@@ -32,7 +34,7 @@ export function home(app) {
 // ---------------------------------------------------------------- Best rate and target
 
 function hero(app, watch) {
-  const { spec, view, paused, snooze } = watch;
+  const { spec, view, paused, snooze, waiting } = watch;
   const sell = spec.side === "SELL";
   const rate = view.price ? fmtRate(view.price) : "–";
   return h(
@@ -40,12 +42,56 @@ function hero(app, watch) {
     { class: "hero" },
     h("header", {}, h("span", {}, app.t(sell ? "heroSell" : "heroBuy")), icon(sell ? "rising" : "falling")),
     h("p", { class: "big", style: `--chars: ${Math.max(rate.length, 6)}` }, rate, " ", h("small", {}, spec.fiat)),
+    view.rank && h("p", { class: "rank" }, rankText(app.lang, view.rank)),
     !view.price && view.checkedAt && h("p", {}, app.t("nothingFits")),
     paused
       ? h("div", { class: "goalrow" }, h("p", {}, app.t("isPaused")), button(app.t("resume"), () => app.send("/watch/pause", { id: watch.id, paused: false }), { kind: "ghost" }))
-      : goal(app, watch),
+      : waiting
+        ? resting(app, watch)
+        : [goal(app, watch), spec.when === "ready" && busy(app, watch)],
     snooze > 0 &&
       h("div", { class: "goalrow" }, h("p", {}, app.t("snoozed", { time: fmtTime(app.lang, app.zone, snooze, Date.now()) })), button(app.t("wake"), () => app.send("/watch/snooze", { id: watch.id, ms: 0 }), { kind: "ghost" })),
+  );
+}
+
+/** An alert that only runs after a payment, or while they want to buy: right now there is nothing to do. */
+function resting(app, watch) {
+  const { spec } = watch;
+  const sell = spec.side === "SELL";
+  const unit = sell ? "asset" : spec.unit; // people get paid in coins
+  const box = h("div", { class: "goalrow stack" });
+  const showForm = () => {
+    let amount = spec.unit === unit ? spec.amount : null;
+    const input = number("amount", amount, (v) => (amount = v), { unit: unit === "asset" ? spec.asset : spec.fiat, placeholder: app.t("anyAmount") });
+    const go = () => app.send("/watch/ready", { id: watch.id, amount, unit }).then((ok) => ok && app.toast(app.t(sell ? "untilSold" : "untilBought")));
+    box.replaceChildren(
+      h(
+        "form",
+        { onsubmit: (e) => (e.preventDefault(), go()) },
+        h("label", {}, app.t(sell ? "howMuchSell" : "howMuchBuy"), input),
+        h("button", { class: "btn glow", type: "submit" }, app.t("startAlerts")),
+        round("close", app.t("cancel"), () => app.render(true), { kind: "ghost" }),
+      ),
+    );
+    const field = input.querySelector("input");
+    field.focus();
+    field.select();
+  };
+  box.append(h("p", {}, app.t(sell ? "waitingSell" : "waitingBuy"), h("small", {}, app.t("waitingHint"))), button(app.t(sell ? "gotPaid" : "wantToBuy"), showForm, { kind: "glow" }));
+  if (app.asking) requestAnimationFrame(showForm);
+  app.asking = false;
+  return box;
+}
+
+/** The same alert while it runs, until they say they are done. */
+function busy(app, watch) {
+  const { spec } = watch;
+  const sell = spec.side === "SELL";
+  return h(
+    "div",
+    { class: "goalrow stack" },
+    h("p", {}, spec.amount ? app.t(sell ? "toSell" : "toBuy", { amount: amountText(spec) }) : app.t(sell ? "untilSold" : "untilBought")),
+    button(app.t(sell ? "sold" : "bought"), () => app.done(watch), { kind: "ghost" }),
   );
 }
 
@@ -119,7 +165,6 @@ function money(app, watch) {
   const now = worth(sample, view.price);
   const before = worth(sample, view.dayAgo);
   const inCoin = sample.unit === "asset";
-  const have = inCoin ? `${fmtCoin(sample.amount)} ${spec.asset}` : `${fmtMoney(sample.amount)} ${spec.fiat}`;
   const get = now && (inCoin ? fmtMoney(now.money) : fmtCoin(now.coin));
   const change = before && (inCoin ? now.money - before.money : now.coin - before.coin);
   const { day, price } = view;
@@ -130,7 +175,7 @@ function money(app, watch) {
     h(
       "div",
       { class: "worth" },
-      h("h2", {}, have, h("small", {}, app.t("worthNow"))),
+      h("h2", {}, amountText(sample), h("small", {}, app.t("worthNow"))),
       h("p", { class: "value" }, get ?? "–", " ", h("small", {}, inCoin ? spec.fiat : spec.asset)),
     ),
     h(
@@ -207,17 +252,15 @@ function history(app, watch) {
 function bestTime(app, { spec, view }) {
   const { gains, best, days } = view.hours;
   const sell = spec.side === "SELL";
-  const clock = (hour) => new Date(Date.UTC(2026, 0, 1, hour)).toLocaleTimeString(app.lang === "bn" ? "bn-BD-u-nu-latn" : "en-US", { hour: "numeric", timeZone: "UTC" });
-  const span = (i) => `${clock(i * 3)}–${clock(i * 3 + 3)}`;
   return h(
     "section",
     { class: "card besttime" },
     h("h2", {}, app.t(sell ? "bestTimeSell" : "bestTimeBuy")),
     gains
       ? [
-          h("p", {}, app.rich("bestTimeIs", { time: h("b", {}, span(best)), gain: fmtGap(gains[best], view.price ?? 100), fiat: spec.fiat })),
+          h("p", {}, app.rich("bestTimeIs", { time: h("b", {}, partOfDay(app.lang, best)), gain: fmtGap(gains[best], view.price ?? 100), fiat: spec.fiat })),
           dayChart({
-            bars: gains.map((value, i) => ({ name: clock(i * 3), value, text: `+${fmtGap(value, view.price ?? 100)}`, title: span(i) })),
+            bars: gains.map((value, i) => ({ name: partStart(app.lang, i), value, text: `+${fmtGap(value, view.price ?? 100)}`, title: partOfDay(app.lang, i) })),
             best,
             label: app.t("bestTimeLabel"),
             fmt: (v) => (v ? `+${fmtGap(v, view.price ?? 100)}` : "0"),
@@ -228,10 +271,6 @@ function bestTime(app, { spec, view }) {
 }
 
 // ---------------------------------------------------------------- Offers
-
-export function why(app, spec, offer) {
-  return app.t(`skip_${offer.why}`, { orders: fmtMoney(offer.orders), minOrders: fmtMoney(spec.minOrders), finish: Number(offer.finish.toFixed(1)), minFinish: spec.minFinish, max: fmtMoney(offer.max), fiat: spec.fiat });
-}
 
 function offers(app, watch) {
   const { spec, view } = watch;
@@ -248,7 +287,7 @@ function offers(app, watch) {
       h("td", { class: "price" }, fmtRate(o.price)),
       h("td", { class: "pays" }, o.methods.slice(0, 3).join(", "), o.methods.length > 3 && ` +${o.methods.length - 3}`),
       h("td", { class: "limit" }, `${fmtMoney(o.min)}–${fmtMoney(o.max)}`),
-      h("td", { class: `done ${skipped ? "bad" : "ok"}` }, skipped ? why(app, spec, o) : app.t("completed", { finish: Number(o.finish.toFixed(1)), orders: fmtMoney(o.orders) })),
+      h("td", { class: `done ${skipped ? "bad" : "ok"}` }, skipped ? app.why(spec, o) : app.t("completed", { finish: Number(o.finish.toFixed(1)), orders: fmtMoney(o.orders) })),
       h("td", { class: "go" }, link(app.t("open"), offerUrl(o), { kind: "golink" }), !skipped && round("block", app.t("blockTrader", { name: o.trader }), () => block(o), { kind: "tiny" })),
     );
   const heads = ["colTrader", "colRate", "colPays", "colLimit", "colDone", "colGo"];

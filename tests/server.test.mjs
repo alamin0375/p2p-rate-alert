@@ -2,8 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createPublicKey, verify } from "node:crypto";
 import { TOKEN, URL_, offer, world } from "./world.mjs";
-import { readRate } from "../server/bot.js";
+import { readAmount, readRate } from "../server/bot.js";
 import { fromBase64Url, toBase64Url } from "../server/crypto.js";
+import { Engine } from "../server/engine.js";
+import { openDatabase } from "../server/node.js";
 import { checkSubscription, encrypt, newPushKeys, senderHeader } from "../server/push.js";
 import { WORDS } from "../shared/words.js";
 
@@ -186,6 +188,87 @@ test("quiet hours hold messages back and send one summary; the target still come
   assert.equal(morning.length, 1);
   assert.match(morning[0].text, /^<b>During your quiet hours<\/b>\n• Wed 11:02 PM · New 24-hour high: 133\.90 BDT\n• Wed 11:12 PM · New 24-hour high: 134\.30 BDT\n/);
   assert.match(morning[0].text, /Now: 134\.20 BDT$/);
+});
+
+test("only after a payment: /paid starts the alerts, /sold ends them, the rate is recorded all the time", async () => {
+  const w = await world({ rate: 133.5 });
+  await w.type(1, "/start");
+  await w.type(1, "134");
+  const [question] = await w.type(1, "/paid 500");
+  assert.match(question, /only after you get paid/);
+  await w.press(1, w.sent.at(-1).buttons[0].callback_data);
+  assert.match(w.sent.at(-1).text, /500 USDT = 66,750 BDT[^]*Selling USDT now[^]*until you've sold it/);
+  assert.deepEqual([w.watchOf(1).spec.when, w.watchOf(1).spec.amount, w.watchOf(1).waiting], ["ready", 500, false]);
+
+  const [alert] = await w.pass(1, 133.97);
+  assert.match(alert.text, /Almost at target/);
+  const button = alert.buttons.find((x) => x.text === "I sold it");
+  await w.press(1, button.callback_data);
+  assert.match(w.sent.at(-1).text, /silent until your next payment/);
+  assert.equal(w.watchOf(1).waiting, true);
+
+  const checks = w.binance;
+  assert.deepEqual(await w.pass(60, 134.8), [], "far above the target, but nothing to sell");
+  assert.ok(w.binance - checks >= 10 && w.binance - checks <= 13, `${w.binance - checks} checks in an hour`);
+  assert.equal(w.feedOf(1).length, 1);
+  await w.pass(10, 134.1);
+
+  const answers = await w.type(1, "paid 1,200 usdt");
+  assert.match(answers[0], /1,200 USDT = 160,920 BDT[^]*high 134.80, low 133.50/, "with the high from the time in between");
+  assert.match(answers[1], /Target reached: 134.10/, "and it was already good enough");
+  assert.equal(w.watchOf(1).spec.amount, 1200);
+  assert.match((await w.type(1, "/alerts"))[0], /Only after you get paid/);
+  assert.match((await w.type(1, "বিক্রি হয়ে গেছে"))[0], /silent until your next payment/);
+  assert.match((await w.type(1, "/alerts"))[0], /waiting for your payment/);
+});
+
+test("what someone got paid can be typed in many ways", () => {
+  const BDT = { fiat: "BDT" };
+  const as = (text) => Object.values(readAmount(text, BDT)).join(" ");
+  assert.equal(as("500"), "500 asset");
+  assert.equal(as("paid 1,250.5 USDT"), "1250.5 asset");
+  assert.equal(as("60000 bdt"), "60000 fiat");
+  assert.equal(as("৫০০০ টাকা"), "5000 fiat");
+  for (const nothing of ["", "today", "0", "9".repeat(40)]) assert.equal(as(nothing), "", nothing);
+});
+
+test("with several alerts, the bot asks which one the payment is for", async () => {
+  const w = await world();
+  await w.type(2, "/start");
+  const spec = { ...w.watchOf(2).spec, when: "ready" };
+  w.engine.saveWatch(2, { id: w.watchOf(2).id, spec });
+  w.engine.saveWatch(2, { spec: { ...spec, name: "With my bank" } });
+  assert.match((await w.type(2, "/paid 300"))[0], /Which alert/);
+  const bank = w.sent.at(-1).buttons.find((x) => x.text === "With my bank");
+  await w.press(2, bank.callback_data);
+  assert.deepEqual(w.engine.watches(2).map((x) => [x.waiting, x.spec.amount]), [[true, null], [false, 300]]);
+  await w.press(3, bank.callback_data);
+  assert.equal(w.engine.watches(2)[1].waiting, false, "and nobody else can press for them");
+});
+
+test("the app can start and end the waiting too, but only for your own alerts", async () => {
+  const w = await world();
+  await w.type(1, "/start");
+  await w.type(2, "/start");
+  const { id, spec } = w.watchOf(1);
+  const me = w.miniApp(1);
+  const saved = await w.api("/api/watch", { id, spec: { ...spec, when: "ready" } }, me);
+  assert.equal(saved.watches[0].waiting, true);
+  assert.equal((await w.api("/api/watch/ready", { id, amount: 50 }, w.miniApp(2))).error, "noAlert");
+  assert.equal((await w.api("/api/watch/ready", { id, amount: "x" }, me)).error, "badNumber");
+  const ready = await w.api("/api/watch/ready", { id, amount: 50, unit: "asset" }, me);
+  assert.deepEqual([ready.watches[0].waiting, ready.watches[0].spec.amount], [false, 50]);
+  assert.equal((await w.api("/api/watch/done", { id }, me)).watches[0].waiting, true);
+});
+
+test("a server from version 2.0 learns to wait without losing anything", async () => {
+  const db = openDatabase(":memory:");
+  db.exec(`CREATE TABLE watches (id INTEGER PRIMARY KEY, user INTEGER NOT NULL, series INTEGER NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL DEFAULT '{}',
+    paused INTEGER NOT NULL DEFAULT 0, snooze INTEGER NOT NULL DEFAULT 0); INSERT INTO watches (user, series, spec) VALUES (1, 1, '{}')`);
+  for (let start = 0; start < 2; start++) {
+    const engine = new Engine({ db, wake: () => {}, fetch, now: Date.now });
+    assert.deepEqual(engine.watches(1).map((x) => x.waiting), [false]);
+  }
 });
 
 test("quiet for an hour means no messages, but the app still shows what happened", async () => {

@@ -4,7 +4,8 @@ export const COLORS = ["pine", "ocean", "plum", "clay", "ink"];
 export const DEFAULT_PREFS = {
   theme: "auto", // auto, light, dark
   color: "pine",
-  // Extension only:
+  welcomed: false, // answered or skipped the first questions
+  // Extension and phone app only:
   sound: "bell",
   volume: 70,
   sticky: true, // important pop-ups stay until you close them

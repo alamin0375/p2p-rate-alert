@@ -57,6 +57,7 @@ async function snapshot(engine, user) {
       id: w.id,
       spec: w.spec,
       paused: w.paused,
+      waiting: w.waiting,
       snooze: w.snooze > now ? w.snooze : 0,
       view: viewOf(w.spec, engine.series(w.series), user.profile.zone, now),
     })),
@@ -135,6 +136,17 @@ const MINE = {
   },
   "POST /api/watch/snooze": (engine, { user, body }) => {
     engine.snooze(user.id, Number(body.id), Math.min(Math.max(Number(body.ms) || 0, 0), 24 * 3600e3));
+    return snapshot(engine, user);
+  },
+  "POST /api/watch/ready": async (engine, { user, body }) => {
+    if (!engine.allow(`save ${user.id}`, 20)) throw new ApiError(429, "slowDown");
+    engine.setReady(user.id, Number(body.id), body);
+    await engine.refresh(engine.watch(user.id, Number(body.id)));
+    await engine.flush();
+    return snapshot(engine, user);
+  },
+  "POST /api/watch/done": (engine, { user, body }) => {
+    engine.setWaiting(user.id, Number(body.id));
     return snapshot(engine, user);
   },
   "POST /api/watch/share": async (engine, { user, body }) => ({ url: await shareLink(engine, engine.watch(user.id, Number(body.id))) }),

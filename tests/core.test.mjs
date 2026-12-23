@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  DEFAULT_SPEC, HOUR, auto, bestHours, carryState, cleanSpec, emptyTrack, flatFor, quietUntil, range, record, runRules, seriesKey, viewOf, zoneOffset,
+  DEFAULT_SPEC, HOUR, auto, bestHours, carryState, cleanSpec, emptyTrack, flatFor, pastOf, quietUntil, range, rankOf, record, runRules, seriesKey, viewOf, withPast, zoneOffset,
 } from "../shared/core.js";
 
 const MIN = 60e3;
@@ -207,6 +207,7 @@ test("outside input is cleaned", () => {
       return `${e.code}:${e.field}`;
     }
   };
+  assert.deepEqual([cleanSpec({}).when, cleanSpec({ when: "ready" }).when, cleanSpec({ when: "x" }).when], ["always", "ready", "always"]);
   assert.equal(code({ amount: "abc" }), "badNumber:amount");
   assert.equal(code({ minFinish: 101 }), "badNumber:minFinish");
   assert.equal(code({ rules: { target: { on: true } } }), "needTarget:target");
@@ -222,6 +223,32 @@ test("editing an alert keeps its memory only where that still makes sense", () =
   assert.deepEqual(carryState(a, spec(target(134), { fiat: "INR" }), state), {});
   assert.deepEqual(carryState(null, a, state), {});
   assert.equal(seriesKey(a), seriesKey(spec(peak(1), { name: "other" })));
+});
+
+test("new filters take over the ups and downs of the old ones, moved to their own level", () => {
+  const { track } = run(spec(peak(0)), [...steady(0, 120, 134, 5), [125, 134.3], [130, 134.1]]);
+  const now = T0 + 131 * MIN;
+  const past = pastOf({ track, offers: [{ price: 134.1 }], checkedAt: now - MIN }, now);
+  const moved = withPast(emptyTrack(), past, 133.9);
+  assert.deepEqual([range(moved, 24, now).hi, range(moved, 24, now).lo], [134.1, 133.8]);
+  assert.equal(moved.hours.length, track.hours.length);
+
+  const own = record(emptyTrack(), 133.95, T0 + 120 * MIN);
+  assert.equal(withPast(own, past, 133.9).fine.find((r) => r[0] === T0 + 120 * MIN)[3], 133.95, "what was really seen wins");
+  assert.equal(withPast(own, past, 120), own, "a completely different rate has a different past");
+  assert.equal(pastOf({ track, offers: [{ price: 134.1 }], checkedAt: now - 60 * MIN }, now), null, "an old rate says nothing about today's difference");
+});
+
+test("how good a rate is, compared with the last days", () => {
+  const { track } = run(spec(peak(0)), Array.from({ length: 48 }, (_, h) => [h * 60, 133 + (h % 24) / 24]));
+  const now = T0 + 47 * HOUR;
+  const at = (price, side = "SELL") => rankOf(track, side, price, now);
+  assert.deepEqual(at(133.75), { share: 37 / 48, days: 2, top: false }, "36 hours were worse, 2 were the same");
+  assert.equal(at(133.75, "BUY").share, 11 / 48, "when buying, lower is better");
+  assert.equal(at(133.96).top, true);
+  assert.equal(rankOf({ hours: track.hours.slice(0, 20) }, "SELL", 133, now), null, "not before there is a day of data");
+  const flat = run(spec(peak(0)), Array.from({ length: 30 }, (_, h) => [h * 60, 134]));
+  assert.equal(rankOf(flat.track, "SELL", 134, T0 + 30 * HOUR).share, 0.5, "a rate that never moves is just average");
 });
 
 test("a screen gets everything it shows", () => {

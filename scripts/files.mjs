@@ -19,7 +19,7 @@ export async function read(...folders) {
 
 /** What the extension consists of: the project without the parts only the server needs. */
 export async function extensionFiles() {
-  const files = await read("app", "extension", "shared");
+  const files = await read("app", "device", "extension", "shared");
   for (const path of Object.keys(files)) if (path.startsWith("app/web")) delete files[path];
   for (const name of ["manifest.json", "LICENSE"]) files[name] = await readFile(join(root, name));
   return files;

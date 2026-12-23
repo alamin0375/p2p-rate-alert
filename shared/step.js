@@ -1,6 +1,6 @@
 // One check, applied: fresh offers in, updated history and new updates out.
 // The extension and the server both use this, so they behave the same.
-import { RULE_OF, auto, emptyTrack, gain, range, record, runLone, runRules } from "./core.js";
+import { RULE_OF, auto, emptyTrack, gain, range, record, runLone, runRules, withPast } from "./core.js";
 import { entryFrom } from "./alerts.js";
 
 /**
@@ -29,13 +29,15 @@ function setApart(side, offers, before) {
 }
 
 /**
- * `watches` are the alerts that follow this price series, as { id, spec, state }.
+ * `watches` are the alerts that follow this price series and are not waiting, as { id, spec, state }.
  * Returns the new series and, per alert, its new state and the updates it caused.
+ * `series.past` is what other filters knew before them, see withPast.
  */
 export function applyOffers(series, { side, offers: all, skipped }, watches, now) {
   const { offers, lone } = setApart(side, all, [...(series?.offers ?? []), ...(series?.skipped ?? [])]);
-  const before = series?.track ?? emptyTrack();
   const best = offers[0];
+  const own = series?.track ?? emptyTrack();
+  const before = best && series?.past ? withPast(own, series.past, best.price) : own;
   const track = best ? record(before, best.price, now) : before;
   const day = range(track, 24, now);
   const results = !best
@@ -51,7 +53,8 @@ export function applyOffers(series, { side, offers: all, skipped }, watches, now
         );
         return { watch, state: single.state, entries };
       });
-  return { series: { track, offers, skipped: [...lone, ...skipped].slice(0, 3), checkedAt: now, error: null }, results };
+  const past = best ? undefined : series?.past; // still needed once there is a rate to compare with
+  return { series: { track, offers, skipped: [...lone, ...skipped].slice(0, 3), checkedAt: now, error: null, past }, results };
 }
 
 const DOWN_AFTER = 10 * 60e3;

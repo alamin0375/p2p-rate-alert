@@ -16,6 +16,9 @@ export const message = (text, rows = []) => ({
 /** Opens the app inside Telegram. Telegram only allows this for https addresses. */
 export const appButton = (lang, app) => app?.startsWith("https://") && { text: t(lang, "btnApp"), web_app: { url: `${app}/` } };
 
+/** "I sold it", or "I bought it". */
+export const doneText = (lang, { side }) => t(lang, side === "SELL" ? "btnSold" : "btnBought");
+
 /** `app` is the server's address. Without one, there is nobody to answer the buttons, so only links are shown. */
 export function alertMessage({ lang, zone }, entry, app) {
   const { title, lines, offer } = describe(lang, zone, entry);
@@ -36,6 +39,7 @@ export function alertMessage({ lang, zone }, entry, app) {
       { text: t(lang, "btnSnooze"), callback_data: `snz:${entry.watch}` },
       !next && appButton(lang, app),
     ],
+    entry.pair.when === "ready" ? [{ text: doneText(lang, entry.pair), callback_data: `done:${entry.watch}` }] : [],
   ]);
 }
 

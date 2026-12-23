@@ -1,5 +1,5 @@
-// Connects this browser to an alert server, so the alerts keep running when it is closed.
-import { DEFAULT_SPEC, cleanSpec } from "../shared/core.js";
+// Connects this device to an alert server, so the alerts keep running when it is off.
+import { isStandard } from "../shared/core.js";
 import { ApiProblem, cloudApi } from "../app/cloud.js";
 
 /** "rates.me.workers.dev" as "https://rates.me.workers.dev" */
@@ -23,14 +23,15 @@ export async function startLink(address, now) {
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-/** Takes this browser's alerts and settings along. Returns the server's new state. */
+/** Takes this device's alerts and settings along. Returns the server's new state. */
 export async function moveAlerts(cloud, mine) {
   const { watches: theirs } = await cloud("GET", "/state");
   const missing = mine.watches.filter((m) => !theirs.some((w) => same(w.spec, m.spec)));
   let moved = 0;
-  for (const { spec, paused } of missing) {
+  for (const { spec, paused, waiting } of missing) {
     try {
       const { id } = await cloud("POST", "/watch", { spec });
+      if (spec.when === "ready" && !waiting) await cloud("POST", "/watch/ready", { id });
       if (paused) await cloud("POST", "/watch/pause", { id, paused });
       moved++;
     } catch (e) {
@@ -39,9 +40,8 @@ export async function moveAlerts(cloud, mine) {
     }
   }
   // Everyone starts with a standard alert. It is only in the way once someone brings their own.
-  const standard = (w) => same({ ...w.spec, fiat: "" }, { ...cleanSpec(DEFAULT_SPEC), fiat: "" });
   if (moved) {
-    for (const { id, spec } of theirs.filter(standard)) {
+    for (const { id, spec } of theirs.filter((w) => isStandard(w.spec))) {
       if (!mine.watches.some((m) => same(m.spec, spec))) await cloud("POST", "/watch/delete", { id });
     }
   }

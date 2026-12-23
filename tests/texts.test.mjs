@@ -19,7 +19,7 @@ for (const [name, { en, bn }] of Object.entries({ screens: TEXTS, messages: WORD
   });
 }
 
-const code = [...readdirSync(new URL("app/", root)).filter((f) => f.endsWith(".js") && f !== "texts.js").map((f) => `app/${f}`), "extension/page.js"].map(read).join("\n");
+const code = [...readdirSync(new URL("app/", root)).filter((f) => f.endsWith(".js") && f !== "texts.js").map((f) => `app/${f}`), "device/page.js"].map(read).join("\n");
 
 test("every text used on a screen exists", () => {
   const used = [...code.matchAll(/\b(?:t|rich)\("(\w+)"/g)].map((m) => m[1]);
@@ -35,7 +35,7 @@ test("no text is left over", () => {
 });
 
 test("every problem the server or the extension can report has words", () => {
-  const sources = ["server/api.js", "server/engine.js", "extension/local.js", "extension/connect.js", "extension/background.js", "app/cloud.js", "shared/core.js"].map(read).join("\n");
+  const sources = ["server/api.js", "server/engine.js", "device/local.js", "device/connect.js", "device/keeper.js", "app/cloud.js", "shared/core.js"].map(read).join("\n");
   const codes = [...sources.matchAll(/(?:ApiError\(\d+, |ApiProblem\(|SpecError\()"(\w+)"/g)].map((m) => m[1]);
   const technical = new Set(["badRequest", "tooBig", "notFound", "broken"]); // only for programs, shown as "that didn't work"
   assert.ok(codes.length > 15);

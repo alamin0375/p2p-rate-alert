@@ -31,12 +31,28 @@ export function fmtSpan(lang, ms) {
   return m && h < 10 ? t(lang, "spanBoth", { h, m }) : t(lang, "spanHours", { h: m >= 30 ? h + 1 : h });
 }
 
+/** "Better than 87% of the last 7 days", for what `rankOf` found. */
+export function rankText(lang, { share, days, top }) {
+  if (days < 2) return top ? t(lang, "rankTopDay") : t(lang, "rankDay", { n: Math.round(share * 100) });
+  return top ? t(lang, "rankTop", { d: days }) : t(lang, "rank", { n: Math.round(share * 100), d: days });
+}
+
+const clock = (lang, hour) => new Date(Date.UTC(2026, 0, 1, hour)).toLocaleTimeString(locale(lang), { hour: "numeric", timeZone: "UTC" });
+
+/** The start of one of the eight parts of the day, and "9 PM–12 AM" for all of it. */
+export const partStart = (lang, i) => clock(lang, i * 3);
+export const partOfDay = (lang, i) => `${clock(lang, i * 3)}–${clock(lang, i * 3 + 3)}`;
+
+/** "500 USDT" or "60,000 BDT" */
+export const amountText = ({ amount, unit, asset, fiat }) => (unit === "asset" ? `${fmtCoin(amount)} ${asset}` : `${fmtMoney(amount)} ${fiat}`);
+
 /** What the user's amount is worth at this price, or null if they set no amount. */
-export function worth({ amount, unit, asset, fiat }, price) {
+export function worth(spec, price) {
+  const { amount, unit } = spec;
   if (!amount || !price) return null;
-  return unit === "asset"
-    ? { coin: amount, money: amount * price, text: `${fmtCoin(amount)} ${asset} = ${fmtMoney(amount * price)} ${fiat}` }
-    : { coin: amount / price, money: amount, text: `${fmtMoney(amount)} ${fiat} = ${fmtCoin(amount / price)} ${asset}` };
+  const other = unit === "asset" ? { ...spec, unit: "fiat", amount: amount * price } : { ...spec, unit: "asset", amount: amount / price };
+  const [coin, money] = unit === "asset" ? [amount, other.amount] : [other.amount, amount];
+  return { coin, money, text: `${amountText(spec)} = ${amountText(other)}` };
 }
 
 /**
@@ -44,14 +60,14 @@ export function worth({ amount, unit, asset, fiat }, price) {
  * the alert it came from is changed or deleted.
  */
 export function entryFrom(watch, events, { offer, day, loud, now }) {
-  const { side, asset, fiat, amount, unit, name } = watch.spec;
+  const { side, asset, fiat, amount, unit, name, when } = watch.spec;
   return {
     t: now,
     watch: watch.id,
     kind: events[0].kind,
     loud,
     price: offer.price,
-    pair: { side, asset, fiat, amount, unit, name },
+    pair: { side, asset, fiat, amount, unit, name, when },
     events,
     day: day && { hi: day.hi, lo: day.lo },
     offer: { id: offer.id, trader: offer.trader, methods: offer.methods.slice(0, 3), min: offer.min, max: offer.max },
@@ -141,7 +157,7 @@ export function targetFrom({ side, rules: { target } }) {
   return side === "SELL" ? target.rate - near : target.rate + near;
 }
 
-/** What this alert watches for, one short text per rule that is on. */
+/** What this alert watches for, one short text per rule that is on, and when it runs if not always. */
 export function ruleTexts(lang, spec, price) {
   const { target, peak, drop, flat } = spec.rules;
   const way = spec.side === "SELL" ? "Sell" : "Buy";
@@ -152,5 +168,6 @@ export function ruleTexts(lang, spec, price) {
     [drop, () => t(lang, `ruleDrop${way}`, { by: fmtGap(drop.by ?? auto("drop", at), at) })],
     [flat, () => t(lang, "ruleFlat", { time: fmtSpan(lang, flat.hours * HOUR) })],
   ];
-  return all.filter(([rule]) => rule.on).map(([rule, text]) => (rule.loud ? text() : t(lang, "ruleQuiet", { rule: text() })));
+  const rules = all.filter(([rule]) => rule.on).map(([rule, text]) => (rule.loud ? text() : t(lang, "ruleQuiet", { rule: text() })));
+  return spec.when === "ready" ? [...rules, t(lang, `ruleReady${way}`)] : rules;
 }

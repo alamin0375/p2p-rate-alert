@@ -1,7 +1,7 @@
-// Runs the alerts inside this browser, for people without a server. Answers the same
+// Runs the alerts on this device, for people without a server. Answers the same
 // requests as the server does (server/api.js), so the screens work with either.
 import {
-  DEFAULT_SPEC, HOUR, MAX_WATCHES, carryState, cleanProfile, cleanSpec, seriesKey, viewOf,
+  DEFAULT_SPEC, HOUR, MAX_WATCHES, REST, carryState, cleanProfile, cleanSpec, pastOf, sameMarket, seriesKey, viewOf,
 } from "../shared/core.js";
 import { Market, MarketError } from "../shared/market.js";
 import { applyOffers, outage } from "../shared/step.js";
@@ -27,7 +27,7 @@ export class Local {
     const run = this.queue.then(async () => {
       if (!this.me) {
         this.me = (await this.store.get("me")).me ?? this.firstTime();
-        this.me.profile = cleanProfile({ zone: this.start.zone }, this.me.profile); // times follow this computer's clock
+        this.me.profile = cleanProfile({ zone: this.start.zone }, this.me.profile); // times follow this device's clock
       }
       return job(this.me);
     });
@@ -37,7 +37,7 @@ export class Local {
 
   firstTime() {
     const { fiat, ...profile } = this.start;
-    const watch = { id: 1, spec: cleanSpec({ ...DEFAULT_SPEC, fiat }), state: {}, paused: false, snooze: 0 };
+    const watch = { id: 1, spec: cleanSpec({ ...DEFAULT_SPEC, fiat }), state: {}, paused: false, snooze: 0, waiting: false };
     return { profile: cleanProfile(profile), watches: [watch], lastId: 1, feed: [], seen: 0, down: null, histories: {} };
   }
 
@@ -60,7 +60,7 @@ export class Local {
       const before = await this.history(group[0].spec);
       let step;
       try {
-        step = applyOffers(before, await market.offers(group[0].spec), group, this.now());
+        step = applyOffers(before, await market.offers(group[0].spec), group.filter((w) => !w.waiting), this.now());
         answers++;
       } catch (e) {
         if (!(e instanceof MarketError)) throw e;
@@ -82,22 +82,34 @@ export class Local {
     if (!snoozed) this.show(entry, this.me.profile);
   }
 
-  /** The regular check of everything that is switched on. */
+  /** The regular check of everything that is switched on. Alerts that only record the rate need fewer. */
   round(online = true) {
     return this.inTurn(async (me) => {
       const on = me.watches.filter((w) => !w.paused);
-      if (on.length) {
-        const answered = await this.look(on);
-        // Without internet it is not Binance's fault, and this computer's owner knows.
+      const due = [];
+      for (const w of on) if (!w.waiting || !((await this.history(w.spec)).checkedAt > this.now() - REST)) due.push(w);
+      if (due.length) {
+        const answered = await this.look(due);
+        // Without internet it is not Binance's fault, and this device's owner knows.
         if (answered || online) {
           const { down, tell } = outage(me.down, !answered, this.now());
           me.down = down;
-          if (tell) this.tell({ t: this.now(), kind: tell, loud: tell === "problem" });
+          if (tell && on.some((w) => !w.waiting)) this.tell({ t: this.now(), kind: tell, loud: tell === "problem" });
         }
       }
       await this.tidy(me);
       await this.save();
     });
+  }
+
+  /** New filters take the past of the old ones along, so the chart and the highs do not start again. */
+  async setSpec(watch, spec) {
+    const key = seriesKey(spec);
+    if (watch.spec && seriesKey(watch.spec) !== key && sameMarket(watch.spec, spec)) {
+      const past = pastOf(await this.history(watch.spec), this.now());
+      if (past) this.histories.set(key, { ...(await this.history(spec)), past });
+    }
+    watch.spec = spec;
   }
 
   async tidy(me) {
@@ -114,8 +126,8 @@ export class Local {
     const { profile, watches, feed, seen } = this.me;
     const now = this.now();
     const shown = [];
-    for (const { id, spec, paused, snooze } of watches) {
-      shown.push({ id, spec, paused, snooze: snooze > now ? snooze : 0, view: viewOf(spec, await this.history(spec), profile.zone, now) });
+    for (const { id, spec, paused, snooze, waiting = false } of watches) {
+      shown.push({ id, spec, paused, waiting, snooze: snooze > now ? snooze : 0, view: viewOf(spec, await this.history(spec), profile.zone, now) });
     }
     return { now, me: { name: "", ...profile, owner: false }, watches: shown, feed, seen, cloud: null, owner: null };
   }
@@ -126,10 +138,10 @@ export class Local {
     return found;
   }
 
-  /** Goes on with the alerts and updates of a server this browser was connected to. */
+  /** Goes on with the alerts and updates of a server this device was connected to. */
   replace({ watches, feed, seen, me: { lang, zone, quiet } }) {
     return this.inTurn(async (me) => {
-      me.watches = watches.map(({ spec, paused }) => ({ id: ++me.lastId, spec, state: {}, paused, snooze: 0 }));
+      me.watches = watches.map(({ spec, paused, waiting }) => ({ id: ++me.lastId, spec, state: {}, paused, snooze: 0, waiting }));
       Object.assign(me, { feed, seen, profile: cleanProfile({ lang, zone, quiet }) });
       await this.save();
     });
@@ -157,14 +169,29 @@ export class Local {
         case "POST /preview":
           return await market().offers(cleanSpec({ ...body.spec, rules: undefined }));
         case "POST /watch":
-          return await this.change((me) => {
+          return await this.change(async (me) => {
             const spec = cleanSpec(body.spec);
             let watch = body.id && this.watch(body.id);
             if (!watch) {
               if (me.watches.length >= MAX_WATCHES) throw new ApiProblem("full");
               me.watches.push((watch = { id: ++me.lastId, state: {} }));
             }
-            return Object.assign(watch, { spec, state: carryState(watch.spec, spec, watch.state), paused: false, snooze: 0 });
+            const waiting = spec.when === "ready" && (watch.spec?.when !== "ready" || watch.waiting);
+            const state = carryState(watch.spec, spec, watch.state);
+            await this.setSpec(watch, spec);
+            return Object.assign(watch, { state, paused: false, snooze: 0, waiting });
+          });
+        case "POST /watch/ready": // paid, or wants to buy: the alert starts afresh, with the amount if one was given
+          return await this.change(async () => {
+            const watch = this.watch(body.id);
+            const { amount = watch.spec.amount, unit = watch.spec.unit } = body;
+            await this.setSpec(watch, cleanSpec({ ...watch.spec, when: "ready", amount, unit }));
+            return Object.assign(watch, { state: {}, paused: false, snooze: 0, waiting: false });
+          });
+        case "POST /watch/done": // sold, or bought: silent until the next time
+          return await this.change(() => {
+            const watch = this.watch(body.id);
+            Object.assign(watch, { spec: { ...watch.spec, when: "ready" }, waiting: true, snooze: 0 });
           });
         case "POST /watch/delete":
           return await this.change((me) => {

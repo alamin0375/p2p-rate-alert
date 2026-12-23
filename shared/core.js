@@ -10,6 +10,7 @@ const RUN_GAP = 6 * HOUR; // after a longer break, forget the last peak
 const TARGET_COOLDOWN = 10 * 60e3;
 const PEAK_PAUSE = 30 * 60e3; // between new highs of an automatic size, unless the rate jumps
 const LONE_AGAIN = 6 * HOUR; // before another single offer at the same level is worth a message
+export const REST = 5 * 60e3; // between checks while an alert only records the rate
 const EPS = 1e-9;
 
 export const COINS = ["USDT", "USDC", "FDUSD", "BTC", "ETH", "BNB", "SOL", "XRP", "DOGE", "TRX"];
@@ -19,6 +20,9 @@ export const MAX_WATCHES = 10;
 /** One alert. `null` numbers inside rules mean "automatic", see `auto`. */
 export const DEFAULT_SPEC = {
   name: "",
+  // "always", or "ready": only while you have something to sell, or want to buy. In between
+  // the alert is `waiting`: it tells nothing, but its rate is still recorded.
+  when: "always",
   // Which offers count
   side: "SELL", // your side: SELL = you sell coin and want the highest rate
   asset: "USDT",
@@ -82,6 +86,7 @@ export function cleanSpec(input) {
   const flag = (value, fallback) => (typeof value === "boolean" ? value : fallback);
   const spec = {
     name: text(s.name, 40),
+    when: oneOf(s.when, ["always", "ready"], "always"),
     side: oneOf(s.side, ["SELL", "BUY"], "SELL"),
     asset: oneOf(s.asset, COINS, "USDT"),
     fiat: /^[A-Z]{3}$/.test(s.fiat) ? s.fiat : DEFAULT_SPEC.fiat,
@@ -126,6 +131,12 @@ export function cleanSpec(input) {
   return spec;
 }
 
+/** Is this the alert everyone starts with, in whatever currency? */
+export function isStandard(spec) {
+  const plain = (s) => JSON.stringify({ ...cleanSpec(s), fiat: "" });
+  return plain(spec) === plain(DEFAULT_SPEC);
+}
+
 export const DEFAULT_PROFILE = {
   lang: "en",
   zone: "Asia/Dhaka",
@@ -160,14 +171,14 @@ export const seriesKey = (s) =>
     s.amount ? [s.amount, s.unit] : 0, s.merchantOnly, s.minFinish, s.minOrders, [...s.blocked].sort(),
   ]);
 
+export const sameMarket = (a, b) => a.side === b.side && a.asset === b.asset && a.fiat === b.fiat;
+
 /**
- * What an edited alert may remember. Other filters mean another price history, so highs start again.
+ * What an edited alert may remember. Other filters mean other rates, so its rules start again.
  * What was already said about the same target, or about a single offer in the same market, stays known.
  */
 export function carryState(before, after, state) {
-  if (!before) return {};
-  const market = (s) => JSON.stringify([s.side, s.asset, s.fiat]);
-  if (market(before) !== market(after)) return {};
+  if (!before || !sameMarket(before, after)) return {};
   const same = JSON.stringify(before.rules.target) === JSON.stringify(after.rules.target);
   const rest = seriesKey(before) === seriesKey(after) ? state : {};
   return { ...rest, lone: state.lone, target: same ? state.target : undefined };
@@ -197,6 +208,28 @@ export function record(track, price, now) {
   };
 }
 
+/** What new filters take over from the old ones. Too old a rate says nothing about today's difference. */
+export const pastOf = (series, now) =>
+  series?.track && series.offers?.length && series.checkedAt > now - 30 * 60e3 ? { track: series.track, price: series.offers[0].price } : null;
+
+/**
+ * After a change of filters, the past of the old ones is the best guess for the new ones: the same
+ * ups and downs, only a little higher or lower. What was really seen with the new filters always wins.
+ */
+export function withPast(track, past, price) {
+  const by = price - past.price;
+  if (Math.abs(by) > price * 0.03) return track;
+  const move = (n, times = 1) => Number((n + by * times).toPrecision(10));
+  const fill = (own, more) => {
+    const known = new Set(own.map((r) => r[0]));
+    return [...own, ...more.filter((r) => !known.has(r[0]))].sort((a, b) => a[0] - b[0]);
+  };
+  return {
+    fine: fill(track.fine, past.track.fine.map(([t, hi, lo, last]) => [t, move(hi), move(lo), move(last)])),
+    hours: fill(track.hours, past.track.hours.map(([t, hi, lo, sum, n]) => [t, move(hi), move(lo), move(sum, n), n])),
+  };
+}
+
 /** Highest and lowest rate in the last `hours`, or null if nothing was seen. */
 export function range(track, hours, now) {
   const from = now - hours * HOUR;
@@ -210,6 +243,23 @@ export function range(track, hours, now) {
     if (r[2] <= lo[2]) lo = r;
   }
   return { hi: hi[1], hiAt: hi[0], lo: lo[2], loAt: lo[0], since: seen[0][0] };
+}
+
+/**
+ * How good a rate is, compared with every hour of the last week: { share, days, top }. `share` is
+ * the part of that time that was worse, `top` means it was never better. Needs a day of data.
+ */
+export function rankOf(track, side, price, now) {
+  const rows = track.hours.filter((r) => r[0] > now - 168 * HOUR);
+  if (rows.length < 24) return null;
+  const same = auto("near", price) / 2;
+  const points = rows.map(([, , , sum, n]) => gain(side, price, sum / n)).map((x) => (x > same ? 1 : x < -same ? 0 : 0.5));
+  const best = gain(side, price, side === "SELL" ? Math.max(...rows.map((r) => r[1])) : Math.min(...rows.map((r) => r[2])));
+  return {
+    share: points.reduce((a, b) => a + b, 0) / rows.length,
+    days: Math.max(1, Math.round((now - rows[0][0]) / (24 * HOUR))),
+    top: best >= -EPS,
+  };
 }
 
 /** How long the rate has stayed inside `band`, in ms. Never looks across a hole in the data. */
@@ -284,16 +334,16 @@ export function runRules(spec, state, track, price, now) {
   if (rules.peak.on) {
     const seen = range(track, rules.peak.hours, now);
     if (!seen) {
-      next.peak = { price, at: now }; // first reading is only a starting point
+      next.peak = { price, at: now, told: now }; // first reading is only a starting point
     } else {
       const record = side === "SELL" ? seen.hi : seen.lo;
       let ref = state.peak;
       if (!ref || ref.at < now - rules.peak.hours * HOUR) ref = { price: record, at: now };
-      const step = rules.peak.step ?? auto(now - ref.at < PEAK_PAUSE ? "drop" : "step", price);
+      const step = rules.peak.step ?? auto(now - (ref.told ?? 0) < PEAK_PAUSE ? "drop" : "step", price);
       const rise = gain(side, price, ref.price);
       if (gain(side, price, record) >= -EPS && rise > EPS && rise >= step - EPS) {
         events.push({ kind: "peak", hours: rules.peak.hours, was: ref.price });
-        ref = { price, at: now };
+        ref = { price, at: now, told: now };
       }
       next.peak = ref;
     }
@@ -411,6 +461,7 @@ export function viewOf(spec, series, zone, now) {
     error: series?.error ?? null,
     day,
     dayAgo: recent.length && recent[0][0] < now - 20 * HOUR ? recent[0][3] : null,
+    rank: price ? rankOf(track, spec.side, price, now) : null,
     flatFor: price && !series.error ? flatFor(track, price, spec.rules.flat.band ?? auto("band", price), now) : 0,
     chart: { day: line(recent), week: line(track.hours.filter((r) => r[0] > now - 168 * HOUR)) },
     hours: bestHours(track, spec.side, zoneOffset(zone, now)),

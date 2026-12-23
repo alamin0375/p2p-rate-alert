@@ -1,9 +1,9 @@
-// The extension's own logic: running without a server, updating from version 1, connecting.
+// Running on a device without a server, connecting to one, and updating from version 1.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_SPEC, HOUR, cleanSpec, seriesKey } from "../shared/core.js";
-import { Local } from "../extension/local.js";
-import { moveAlerts, readAddress } from "../extension/connect.js";
+import { Local } from "../device/local.js";
+import { moveAlerts, readAddress } from "../device/connect.js";
 import { fromVersion1 } from "../extension/upgrade.js";
 import { offer, world } from "./world.mjs";
 
@@ -121,6 +121,73 @@ test("a snoozed alert stays silent but its updates are listed", async () => {
   assert.equal(feed[0].hush, true);
 });
 
+/** Only after a payment: the first alert waits, with these changes to it. */
+async function waitForPayment(b, change = {}) {
+  const [{ id, spec }] = (await b.local.api("GET", "/state")).watches;
+  return (await b.local.api("POST", "/watch", { id, spec: { ...spec, when: "ready", ...change } })).watches[0];
+}
+
+test("only after a payment: silent before, alerts from then on, silent again once sold", async () => {
+  const b = browser();
+  await b.pass(3);
+  await b.withTarget(134);
+  assert.equal((await waitForPayment(b)).waiting, true);
+  assert.deepEqual(await b.pass(20, 134.2), [], "the target is reached, but there is nothing to sell");
+  assert.deepEqual((await b.local.api("GET", "/state")).feed, [], "and nothing piles up either");
+
+  const [paid] = (await b.local.api("POST", "/watch/ready", { id: 1, amount: 500, unit: "asset" })).watches;
+  assert.deepEqual([paid.waiting, paid.spec.amount, paid.spec.when], [false, 500, "ready"]);
+  assert.deepEqual(await b.pass(1), [], "it was told at once, not a minute later");
+  assert.deepEqual(b.shown.map((e) => [e.kind, e.price, e.pair.when]), [["target", 134.2, "ready"]]);
+  assert.deepEqual(await b.pass(1, 134.6), ["peak! 134.6"], "all other rules work too");
+
+  const [sold] = (await b.local.api("POST", "/watch/done", { id: 1 })).watches;
+  assert.equal(sold.waiting, true);
+  assert.deepEqual(await b.pass(30, 135.5), []);
+  const [again] = (await b.local.api("POST", "/watch/ready", { id: 1 })).watches;
+  assert.equal(again.spec.amount, 500, "without a number it is the same amount as last time");
+});
+
+test("while waiting, the rate goes on being recorded, with fewer checks", async () => {
+  const b = browser({ rate: 133.5 });
+  await b.pass(2);
+  await waitForPayment(b);
+  const before = b.requests;
+  await b.pass(60, 134.4);
+  assert.ok(b.requests - before >= 10 && b.requests - before <= 13, `${b.requests - before} checks in an hour`);
+  await b.pass(60, 133.9);
+  const { view } = (await b.local.api("GET", "/state")).watches[0];
+  assert.deepEqual([view.price, view.day.hi, view.day.lo], [133.9, 134.4, 133.5]);
+  assert.ok(view.chart.day.length >= 24);
+  b.down = true;
+  assert.deepEqual(await b.pass(40), [], "and an outage is nobody's problem while waiting");
+});
+
+test("another amount after a payment keeps the highs, moved to the rate for that amount", async () => {
+  const b = browser({ rate: 134 });
+  await b.pass(3);
+  await b.pass(30, 134.5);
+  await b.pass(30, 134.1);
+  const before = b.shown.length;
+  await waitForPayment(b);
+  b.rate = 133.9; // offers for this amount pay a little less
+  const [{ view }] = (await b.local.api("POST", "/watch/ready", { id: 1, amount: 40, unit: "asset" })).watches;
+  assert.deepEqual([view.price, view.day.hi], [133.9, 134.3]);
+  assert.deepEqual(await b.pass(1, 134.25), [], "not a new high");
+  assert.deepEqual(await b.pass(1, 134.4), ["peak! 134.4"]);
+  assert.equal(b.shown.length, before + 1);
+});
+
+test("changing the option in the form starts and ends the waiting", async () => {
+  const b = browser();
+  await b.pass(1);
+  const waiting = await waitForPayment(b);
+  await b.local.api("POST", "/watch/ready", { id: 1 });
+  assert.equal((await waitForPayment(b, { minOrders: 30 })).waiting, false, "editing something else does not stop a running alert");
+  const always = await b.local.api("POST", "/watch", { id: 1, spec: { ...waiting.spec, when: "always" } });
+  assert.equal(always.watches[0].waiting, false);
+});
+
 test("alerts can be added, paused and deleted, up to the limit", async () => {
   const b = browser();
   await b.pass(1);
@@ -235,16 +302,19 @@ test("connecting takes this browser's alerts along and drops the unused standard
   await b.withTarget(134);
   await b.local.api("POST", "/watch", { spec: { ...structuredClone(DEFAULT_SPEC), side: "BUY" } });
   await b.local.api("POST", "/watch/pause", { id: 2, paused: true });
+  await b.local.api("POST", "/watch", { spec: { ...structuredClone(DEFAULT_SPEC), when: "ready", minOrders: 60 } });
+  await b.local.api("POST", "/watch", { spec: { ...structuredClone(DEFAULT_SPEC), when: "ready", minOrders: 70 } });
+  await b.local.api("POST", "/watch/ready", { id: 4 });
   await b.local.api("POST", "/profile", { lang: "bn", quiet: { on: true } });
 
   const mine = await b.local.api("GET", "/state");
   const after = await moveAlerts(cloud, mine);
   assert.deepEqual(after.watches.map((x) => seriesKey(x.spec)), mine.watches.map((x) => seriesKey(x.spec)));
   assert.equal(after.watches[0].spec.rules.target.rate, 134);
-  assert.equal(after.watches[1].paused, true);
+  assert.deepEqual(after.watches.map((x) => [x.paused, x.waiting]), [[false, false], [true, false], [false, true], [false, false]]);
   assert.equal(after.me.lang, "bn");
   assert.equal(after.me.quiet.on, true);
-  assert.equal((await moveAlerts(cloud, mine)).watches.length, 2, "a second computer with the same alerts adds nothing");
+  assert.equal((await moveAlerts(cloud, mine)).watches.length, 4, "a second computer with the same alerts adds nothing");
 });
 
 test("connecting an unchanged browser keeps what is on the server", async () => {

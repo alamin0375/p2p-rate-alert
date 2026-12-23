@@ -10,7 +10,7 @@ import { h, icon } from "./dom.js";
 import { button, round } from "./controls.js";
 import { applyLook, isDark } from "./look.js";
 import { raw, rich, say } from "./texts.js";
-import { fmtSpan } from "../shared/alerts.js";
+import { fmtMoney, fmtRate, fmtSpan } from "../shared/alerts.js";
 import { home } from "./home.js";
 import { alerts } from "./alerts.js";
 import { updates } from "./updates.js";
@@ -77,6 +77,11 @@ export class App {
     return this.t(raw(this.lang, key) === key ? "error_broken" : key);
   }
 
+  /** Why an offer does not count. */
+  why(spec, { why, orders, finish, max }) {
+    return this.t(`skip_${why}`, { orders: fmtMoney(orders), minOrders: fmtMoney(spec.minOrders), finish: Number(finish.toFixed(1)), minFinish: spec.minFinish, max: fmtMoney(max), fiat: spec.fiat });
+  }
+
   async refresh() {
     try {
       this.adopt(await this.host.api("GET", "/state"));
@@ -106,6 +111,12 @@ export class App {
     }
   }
 
+  /** Sold, or bought: this alert rests until the next time. */
+  async done({ id, spec }) {
+    const ok = await this.send("/watch/done", { id });
+    if (ok) this.toast(this.t(spec.side === "SELL" ? "restSell" : "restBuy"), "", { text: this.t("undo"), run: () => this.send("/watch/ready", { id }) });
+  }
+
   // ---------------------------------------------------------------- Drawing
 
   go(tab) {
@@ -130,7 +141,14 @@ export class App {
     this.root.replaceChildren(...(shut ? [page] : [this.side(), page, this.bottom()]));
     this.main.scrollTop = scroll;
     this.showChecked();
+    this.showTitle();
     this.host.drawn?.(this);
+  }
+
+  /** The rate in the browser's tab, readable without switching to it. */
+  showTitle() {
+    const { spec, view } = (this.snap && this.watch) || {};
+    document.title = view?.price ? `${fmtRate(view.price)} ${spec.fiat} · P2P Rate Alert` : "P2P Rate Alert";
   }
 
   banner(text) {

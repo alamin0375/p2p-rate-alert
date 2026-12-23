@@ -1,17 +1,17 @@
 // The Telegram conversation. Works on its own by just sending a rate, so people
 // you share the bot with never have to open the app.
-import { HOUR, MAX_WATCHES, SpecError, auto, range } from "../shared/core.js";
-import { fmtGap, fmtMoney, fmtRate, fmtSpan, ruleTexts, targetFrom, watchTitle, worth } from "../shared/alerts.js";
+import { HOUR, MAX_WATCHES, SpecError, auto, viewOf } from "../shared/core.js";
+import { fmtGap, fmtMoney, fmtRate, fmtSpan, partOfDay, rankText, ruleTexts, targetFrom, watchTitle, worth } from "../shared/alerts.js";
 import { marketUrl, offerUrl } from "../shared/market.js";
 import { t } from "../shared/words.js";
 import { ApiError } from "./engine.js";
 import { randomCode, sha256 } from "./crypto.js";
-import { appButton, message } from "../shared/messages.js";
+import { appButton, doneText, message } from "../shared/messages.js";
 import { esc } from "../shared/telegram.js";
 
 const CODE_LIFE = 10 * 60e3;
 const SHARE_LIFE = 90 * 24 * HOUR;
-const COMMANDS = ["rate", "alerts", "pause", "resume", "app", "help"];
+const COMMANDS = ["rate", "paid", "sold", "alerts", "pause", "resume", "app", "help"];
 
 /** Connects a bot to this server: where to deliver messages, the menu, the app button. */
 export async function setUpBot(engine, token, url) {
@@ -64,9 +64,9 @@ export async function newSession(engine, userId, label) {
   return token;
 }
 
-/** A link that gives someone else a copy of an alert, without amounts, names or blocked traders. */
+/** A link that gives someone else a copy of an alert, without what is only about its owner. */
 export async function shareLink(engine, watch) {
-  const spec = { ...watch.spec, name: "", amount: null, blocked: [] };
+  const spec = { ...watch.spec, name: "", amount: null, blocked: [], when: "always" };
   const code = (await sha256(JSON.stringify(spec))).slice(0, 20);
   saveCode(engine, "share", spec, SHARE_LIFE, code);
   return botLink(engine, `use_${code}`);
@@ -103,6 +103,17 @@ async function hello(engine, user, watch) {
   );
 }
 
+/** The best rate and what to make of it, line by line. */
+function overview(engine, user, { spec }, series) {
+  const { lang, zone } = user.profile;
+  const { price, rank, day, hours } = viewOf(spec, series, zone, engine.now());
+  const lines = [nowLine(lang, spec, price)];
+  if (rank) lines.push(rankText(lang, rank));
+  if (day) lines.push(t(lang, "botDay", { hi: fmtRate(day.hi), lo: fmtRate(day.lo) }));
+  if (hours.gains) lines.push(t(lang, "botBestTime", { time: partOfDay(lang, hours.best) }));
+  return lines;
+}
+
 async function showRates(engine, user) {
   const { lang } = user.profile;
   const watches = engine.watches(user.id).slice(0, 3);
@@ -111,10 +122,8 @@ async function showRates(engine, user) {
     const series = await engine.refresh(watch);
     const offers = series.offers ?? [];
     const price = offers[0]?.price;
-    const day = series.track && range(series.track, 24, engine.now());
-    const lines = [nowLine(lang, watch.spec, price)];
+    const lines = overview(engine, user, watch, series);
     if (watch.spec.name) lines.unshift(esc(watch.spec.name));
-    if (day) lines.push(t(lang, "botDay", { hi: fmtRate(day.hi), lo: fmtRate(day.lo) }));
     const value = worth(watch.spec, price);
     if (value) lines.push(value.text);
     offers.slice(0, 3).forEach((o, i) => {
@@ -135,23 +144,93 @@ function alertList(engine, user) {
   if (!watches.length) return message(t(lang, "botNone"), [[appButton(lang, engine.bot.url)]]);
   const blocks = watches.map((w, i) => {
     const price = engine.series(w.series).offers?.[0]?.price;
-    const head = `${i + 1}. <b>${esc(watchTitle(lang, w.spec))}</b>${price ? ` · ${fmtRate(price)}` : ""}${w.paused ? ` (${t(lang, "botStatePaused")})` : ""}`;
+    const state = w.paused ? t(lang, "botStatePaused") : w.waiting ? t(lang, w.spec.side === "SELL" ? "botStateWaitingSell" : "botStateWaitingBuy") : "";
+    const head = `${i + 1}. <b>${esc(watchTitle(lang, w.spec))}</b>${price ? ` · ${fmtRate(price)}` : ""}${state && ` (${state})`}`;
     return [head, ...ruleTexts(lang, w.spec, price).map((x) => `• ${esc(x)}`)].join("\n");
   });
-  const buttons = watches.map((w, i) => ({
-    text: t(lang, w.paused ? "btnResume" : "btnPause", { n: i + 1 }),
-    callback_data: `${w.paused ? "run" : "stop"}:${w.id}`,
-  }));
+  const buttons = watches.map((w, i) => {
+    if (w.spec.when === "ready" && !w.paused) return { text: `${i + 1}. ${w.waiting ? readyText(lang, w.spec) : doneText(lang, w.spec)}`, callback_data: `${w.waiting ? "paid" : "done"}:${w.id}` };
+    return { text: t(lang, w.paused ? "btnResume" : "btnPause", { n: i + 1 }), callback_data: `${w.paused ? "run" : "stop"}:${w.id}` };
+  });
   const rows = [];
   while (buttons.length) rows.push(buttons.splice(0, 3));
   return message(blocks.join("\n\n"), [...rows, [appButton(lang, engine.bot.url)]]);
 }
 
+// ---------------------------------------------------------------- Only after a payment
+
+/** "I got paid", or "I want to buy". */
+const readyText = (lang, { side }) => t(lang, side === "SELL" ? "btnPaid" : "btnWant");
+
+const digits = (text) => text.replace(/[০-৯]/g, (d) => d.charCodeAt(0) - 0x9e6);
+
+/** "500", "paid 500 usdt" or "60,000 taka" as { amount, unit }, or {} without a number: then it is the same as last time. */
+export function readAmount(text, { fiat }) {
+  const [, number, unit = ""] = digits(text).match(/(\d[\d,]*(?:\.\d+)?)\s*([^\s\d.,]*)/) ?? [];
+  const amount = Number(number?.replaceAll(",", ""));
+  if (!(amount > 0 && amount <= 1e12)) return {};
+  const money = unit.toUpperCase() === fiat || (fiat === "BDT" && /^(taka|tk|টাকা)$/i.test(unit));
+  return { amount, unit: money ? "fiat" : "asset" };
+}
+
+const askWhich = (engine, user, watches, data) =>
+  engine.say(user.id, message(t(user.profile.lang, "botWhichPaid"), watches.map((w) => [{ text: watchTitle(user.profile.lang, w.spec), callback_data: data(w) }])));
+
+/** They always got every alert so far. `then` is what they just told us, so their yes can go on from there. */
+const askWhen = (engine, user, then) =>
+  engine.say(user.id, message(t(user.profile.lang, "botAskWhen"), [[{ text: t(user.profile.lang, "btnOnlyThen"), callback_data: `only:${then}` }, { text: t(user.profile.lang, "btnAlways"), callback_data: "always" }]]));
+
+/** Someone got paid. */
+async function paid(engine, user, text) {
+  const mine = engine.watches(user.id).filter((w) => w.spec.when === "ready");
+  const watches = mine.some((w) => w.waiting) ? mine.filter((w) => w.waiting) : mine;
+  const given = (w) => Object.values(readAmount(text, w?.spec ?? engine.defaultSpec())).join(":");
+  if (!watches.length) return askWhen(engine, user, `paid:${given()}`);
+  if (watches.length > 1) return askWhich(engine, user, watches, (w) => `paid:${w.id}:${given(w)}`);
+  return begin(engine, user, watches[0], readAmount(text, watches[0].spec));
+}
+
+async function sold(engine, user) {
+  const mine = engine.watches(user.id).filter((w) => w.spec.when === "ready");
+  const busy = mine.filter((w) => !w.waiting);
+  if (!mine.length) return askWhen(engine, user, "sold");
+  if (busy.length > 1) return askWhich(engine, user, busy, (w) => `done:${w.id}`);
+  return rest(engine, user, busy[0] ?? mine[0]);
+}
+
+/** The alert starts, and they hear at once how things look. */
+async function begin(engine, user, { id }, given) {
+  const { lang } = user.profile;
+  engine.setReady(user.id, id, given);
+  const watch = engine.watch(user.id, id);
+  const series = await engine.refresh(watch);
+  const { spec } = watch;
+  const value = worth(spec, series.offers?.[0]?.price);
+  const lines = [...(value ? [`<b>${value.text}</b>`] : []), ...overview(engine, user, watch, series), "", t(lang, spec.side === "SELL" ? "botOnSell" : "botOnBuy")];
+  if (!given.amount && spec.side === "SELL") lines.push(t(lang, "botAmountSell"));
+  await engine.say(user.id, message(lines.join("\n"), [[{ text: doneText(lang, spec), callback_data: `done:${id}` }, appButton(lang, engine.bot.url)]]));
+  await engine.flush();
+}
+
+async function rest(engine, user, { id, spec }) {
+  const { lang } = user.profile;
+  engine.setWaiting(user.id, id);
+  await engine.say(user.id, message(t(lang, spec.side === "SELL" ? "botRestSell" : "botRestBuy"), [[{ text: readyText(lang, spec), callback_data: `paid:${id}` }, appButton(lang, engine.bot.url)]]));
+}
+
+/** What people write instead of the command. Some Bangla letters can be typed in two ways, so both sides get the same form. */
+const says = (words) => {
+  const pattern = new RegExp(`^\\s*(i\\s+)?(just\\s+)?(${words})`.normalize("NFC"), "i");
+  return (text) => pattern.test(text.normalize("NFC"));
+};
+const saysPaid = says("got paid|paid|received|পেমেন্ট পে|টাকা পে|ডলার পে|পেয়েছি|পেলাম");
+const saysSold = says("sold|বিক্রি কর|বিক্রি হয়|বেচে");
+
 // ---------------------------------------------------------------- Targets
 
 /** "134", "134.5 bdt", "৳134" or "১৩৪" as a number, otherwise null. */
 export function readRate(text) {
-  const plain = text.replace(/[০-৯]/g, (d) => d.charCodeAt(0) - 0x9e6);
+  const plain = digits(text);
   const found = plain.trim().match(/^[^\d.,]{0,6}(\d[\d,]*(?:\.\d+)?)[^\d]{0,8}$/);
   const n = found ? Number(found[1].replaceAll(",", "")) : NaN;
   return n > 0 ? n : null;
@@ -161,7 +240,9 @@ async function setTarget(engine, user, watch, rate) {
   const { lang } = user.profile;
   const price = (await engine.refresh(watch)).offers?.[0]?.price;
   if (price && (rate > price * 1.3 || rate < price * 0.7)) {
-    return engine.say(user.id, message(t(lang, "botTargetFar", { target: fmtRate(rate), rate: fmtRate(price) })));
+    const far = t(lang, "botTargetFar", { target: fmtRate(rate), rate: fmtRate(price) });
+    const hint = watch.spec.when === "ready" && watch.spec.side === "SELL" ? `\n${t(lang, "botPaidHint", { amount: rate })}` : "";
+    return engine.say(user.id, message(far + hint));
   }
   const spec = structuredClone(watch.spec);
   spec.rules.target = { ...spec.rules.target, on: true, rate };
@@ -240,8 +321,9 @@ async function onMessage(engine, { chat, from, text = "" }) {
   if (chat.type !== "private" || from.is_bot || !engine.allow(`chat ${from.id}`, 20)) return;
   const user = engine.user(from.id) ?? engine.addUser(from, engine.config("access") === "approve" ? "waiting" : "ok");
   const { lang } = user.profile;
-  const [, command, rest = ""] = text.match(/^\/(\w+)(?:@\w+)?(?:\s+(.*))?$/s) ?? [];
-  if (command === "start" || user.status === "gone") return start(engine, user, rest.trim());
+  const [, typed, more = ""] = text.match(/^\/(\w+)(?:@\w+)?(?:\s+(.*))?$/s) ?? [];
+  const command = typed ?? (saysPaid(text) ? "paid" : saysSold(text) ? "sold" : undefined);
+  if (command === "start" || user.status === "gone") return start(engine, user, more.trim());
   if (user.status !== "ok") return waiting(engine, user);
 
   const watches = engine.watches(user.id);
@@ -249,6 +331,10 @@ async function onMessage(engine, { chat, from, text = "" }) {
   switch (command) {
     case "rate":
       return showRates(engine, user);
+    case "paid":
+      return paid(engine, user, typed ? more : text);
+    case "sold":
+      return sold(engine, user);
     case "alerts":
       return engine.say(user.id, alertList(engine, user));
     case "pause":
@@ -314,7 +400,7 @@ async function onButton(engine, { id, from, data = "", message: shown }) {
   const { lang } = user.profile;
   const replace = (content) =>
     shown && telegram.call("editMessageText", { chat_id: from.id, message_id: shown.message_id, ...content }).catch(() => {});
-  const [action, arg, extra] = data.split(":");
+  const [action, arg, extra, unit] = data.split(":");
   const watch = () => engine.watch(user.id, Number(arg));
 
   try {
@@ -325,6 +411,20 @@ async function onButton(engine, { id, from, data = "", message: shown }) {
       case "untgt":
         removeTarget(engine, user, watch());
         return await Promise.all([answer(), replace(message(t(lang, "botTargetOff"), [[appButton(lang, engine.bot.url)]]))]);
+      case "paid":
+        await answer();
+        return await begin(engine, user, watch(), extra ? { amount: Number(extra), unit } : {});
+      case "done":
+        await answer();
+        return await rest(engine, user, watch());
+      case "only": { // from now on only after a payment
+        await answer();
+        const mine = engine.watches(user.id).filter((w) => w.spec.side === "SELL");
+        for (const w of mine) await (arg === "paid" ? begin(engine, user, w, extra ? { amount: Number(extra), unit } : {}) : rest(engine, user, w));
+        return;
+      }
+      case "always":
+        return await Promise.all([answer(), replace(message(t(lang, "botAlways")))]);
       case "snz":
         engine.snooze(user.id, Number(arg), HOUR);
         return await answer(t(lang, "botSnoozed"));

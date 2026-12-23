@@ -2,7 +2,7 @@
 // minute and delivers what the rules find. Runs on Cloudflare (worker.js) or on
 // any computer that stays on (node.js); both hand it a small SQLite database.
 import {
-  DEFAULT_PROFILE, DEFAULT_SPEC, HOUR, MAX_WATCHES, carryState, cleanProfile, cleanSpec, heldUntil, seriesKey,
+  DEFAULT_PROFILE, DEFAULT_SPEC, HOUR, MAX_WATCHES, REST, carryState, cleanProfile, cleanSpec, heldUntil, pastOf, sameMarket, seriesKey,
 } from "../shared/core.js";
 import { Market } from "../shared/market.js";
 import { applyOffers, outage } from "../shared/step.js";
@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS series (   -- one price history per set of filters, s
 );
 CREATE TABLE IF NOT EXISTS watches (
   id INTEGER PRIMARY KEY, user INTEGER NOT NULL, series INTEGER NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL DEFAULT '{}',
-  paused INTEGER NOT NULL DEFAULT 0, snooze INTEGER NOT NULL DEFAULT 0
+  paused INTEGER NOT NULL DEFAULT 0, snooze INTEGER NOT NULL DEFAULT 0, waiting INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS watches_user ON watches (user);
 CREATE TABLE IF NOT EXISTS outbox (   -- kind: chat, held (quiet hours) or push
@@ -58,7 +58,7 @@ export class ApiError extends Error {
   }
 }
 
-const readWatch = (row) => ({ ...row, spec: JSON.parse(row.spec), state: JSON.parse(row.state), paused: Boolean(row.paused) });
+const readWatch = (row) => ({ ...row, spec: JSON.parse(row.spec), state: JSON.parse(row.state), paused: Boolean(row.paused), waiting: Boolean(row.waiting) });
 const readUser = (row) => row && { ...row, profile: JSON.parse(row.profile) };
 
 export class Engine {
@@ -72,6 +72,10 @@ export class Engine {
     this.sending = Promise.resolve();
     this.hits = new Map();
     db.exec(SCHEMA);
+    // Servers from version 2.0 do not know alerts that wait for a payment yet.
+    if (!db.all("PRAGMA table_info(watches)").some((column) => column.name === "waiting")) {
+      db.exec("ALTER TABLE watches ADD COLUMN waiting INTEGER NOT NULL DEFAULT 0");
+    }
   }
 
   one(sql, ...values) {
@@ -164,11 +168,36 @@ export class Engine {
       this.one("SELECT id FROM series WHERE key = ?", key)?.id ??
       this.one("INSERT INTO series (key, spec) VALUES (?, ?) RETURNING id", key, JSON.stringify(clean)).id;
     const saved = JSON.stringify(clean);
+    const waiting = clean.when === "ready" && (old?.spec.when !== "ready" || old.waiting) ? 1 : 0;
+    if (old && old.series !== series && sameMarket(old.spec, clean)) this.keepPast(old.series, series, id);
     const { id: savedId } = old
-      ? this.one("UPDATE watches SET series = ?, spec = ?, state = ? WHERE id = ? RETURNING id", series, saved, JSON.stringify(carryState(old.spec, clean, old.state)), id)
-      : this.one("INSERT INTO watches (user, series, spec) VALUES (?, ?, ?) RETURNING id", userId, series, saved);
+      ? this.one("UPDATE watches SET series = ?, spec = ?, state = ?, waiting = ? WHERE id = ? RETURNING id", series, saved, JSON.stringify(carryState(old.spec, clean, old.state)), waiting, id)
+      : this.one("INSERT INTO watches (user, series, spec, waiting) VALUES (?, ?, ?, ?) RETURNING id", userId, series, saved, waiting);
     this.reload(userId);
     return savedId;
+  }
+
+  /** New filters take the past of the old ones along, unless someone else already knows better. */
+  keepPast(from, to, id) {
+    const past = pastOf(this.series(from), this.now());
+    if (!past || this.one("SELECT 1 FROM watches WHERE series = ? AND id <> ? LIMIT 1", to, id)) return;
+    this.db.all("UPDATE series SET data = ? WHERE id = ?", JSON.stringify({ ...this.series(to), past }), to);
+  }
+
+  /** Paid, or wants to buy: the alert starts afresh, with the amount if one was given. */
+  setReady(userId, id, { amount, unit } = {}) {
+    const { spec } = this.watch(userId, id);
+    this.saveWatch(userId, { id, spec: { ...spec, when: "ready", ...(amount !== undefined && { amount, unit: unit ?? spec.unit }) } });
+    this.db.all("UPDATE watches SET waiting = 0, paused = 0, snooze = 0, state = '{}' WHERE id = ?", id);
+    this.reload(userId);
+  }
+
+  /** Sold, or bought: silent until the next time. The rate is still recorded. */
+  setWaiting(userId, id) {
+    const { spec } = this.watch(userId, id);
+    if (spec.when !== "ready") this.saveWatch(userId, { id, spec: { ...spec, when: "ready" } });
+    this.db.all("UPDATE watches SET waiting = 1, snooze = 0 WHERE id = ?", id);
+    this.reload(userId);
   }
 
   deleteWatch(userId, id) {
@@ -276,7 +305,7 @@ export class Engine {
    */
   apply(results, started) {
     const now = this.now();
-    const followers = Map.groupBy(this.active.values(), (watch) => watch.series);
+    const followers = Map.groupBy([...this.active.values()].filter((watch) => !watch.waiting), (watch) => watch.series);
     for (const { row, found, error } of results) {
       const before = this.series(row.id);
       const step = found ? applyOffers(before, found, followers.get(row.id) ?? [], now) : { series: { ...before, error }, results: [] };
@@ -298,7 +327,7 @@ export class Engine {
     const { down, tell } = outage(before, tried.every((r) => r.error), this.now());
     if (before || down) this.setConfig("down", down);
     if (!tell) return;
-    for (const user of new Set([...this.active.values()].map((w) => w.user))) {
+    for (const user of new Set([...this.active.values()].filter((w) => !w.waiting).map((w) => w.user))) {
       this.notify(user, { t: this.now(), kind: tell, loud: tell === "problem" });
     }
   }
@@ -308,12 +337,14 @@ export class Engine {
     const start = this.now();
     let next = start + IDLE;
     try {
-      const wanted = new Set([...this.active.values()].map((w) => w.series));
+      const wanted = new Map(); // series and whether someone waits for its alerts
+      for (const { series, waiting } of this.active.values()) wanted.set(series, wanted.get(series) || !waiting);
       const rows = this.db.all("SELECT id, spec, checked FROM series ORDER BY checked").filter((r) => wanted.has(r.id));
       if (rows.length) {
         const saves = Math.max(SAVES_PER_DAY - SAVES_PER_WATCH * this.active.size, SAVES_PER_DAY / 4);
         const pause = Math.max(TICK, ((rows.length + 2) * 24 * HOUR) / saves);
-        const results = await this.check(rows.filter((r) => r.checked <= start - pause + 5000), RATE_REQUESTS);
+        const due = rows.filter((r) => r.checked <= start - (wanted.get(r.id) ? pause : Math.max(pause, REST)) + 5000);
+        const results = await this.check(due, RATE_REQUESTS);
         this.watchBinance(results);
         next = results.some((r) => r.error === "budget") ? start : start + pause;
       }
