@@ -89,8 +89,7 @@ function resting(app, watch) {
         h("label", {}, app.t(sell ? "howMuchSell" : "howMuchBuy"), input),
         h("label", {}, app.t(sell ? "fromWhichSell" : "fromWhichBuy"), rate),
         note.el,
-        h("button", { class: "btn glow", type: "submit" }, app.t("startAlerts")),
-        round("close", app.t("cancel"), () => app.render(true), { kind: "ghost" }),
+        h("div", { class: "act" }, h("button", { class: "btn glow", type: "submit" }, app.t("startAlerts")), round("close", app.t("cancel"), () => app.render(true), { kind: "ghost" })),
       ),
     );
     note.show(target);

@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_name">এখনকার সেরা রেট</string>
+    <string name="sample_name">USDT বিক্রি, BDT</string>
+    <string name="sample_note" formatted="false">গত 7 দিনের 96% সময়ের চেয়ে ভালো</string>
     <string name="old_webview">এই ফোনের ওয়েব কম্পোনেন্ট অ্যাপটার জন্য বেশি পুরোনো। Play Store থেকে “Android System WebView” আপডেট করুন।</string>
     <string name="update">আপডেট</string>
 </resources>

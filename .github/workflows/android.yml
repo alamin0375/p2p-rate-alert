@@ -4,7 +4,7 @@ name: Android
 on:
   push:
     branches: [main]
-    paths: ["android/**", "app/**", "device/**", "shared/**", "tests/android/**", ".github/workflows/android.yml"]
+    paths: ["android/**", "app/**", "device/**", "shared/**", "download/*.apk", "tests/android/**", ".github/workflows/android.yml"]
   workflow_dispatch:
 
 permissions:
@@ -17,7 +17,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       IMAGE: system-images;android-36;default;x86_64
     steps:

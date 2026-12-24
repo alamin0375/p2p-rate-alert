@@ -8,6 +8,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -177,6 +178,8 @@ final class Phone {
 
     @JavascriptInterface
     public void addWidget() {
-        AppWidgetManager.getInstance(context).requestPinAppWidget(new ComponentName(context, RateWidget.class), null, null);
+        Bundle look = new Bundle();
+        look.putParcelable(AppWidgetManager.EXTRA_APPWIDGET_PREVIEW, RateWidget.view(context));
+        AppWidgetManager.getInstance(context).requestPinAppWidget(new ComponentName(context, RateWidget.class), look, null);
     }
 }

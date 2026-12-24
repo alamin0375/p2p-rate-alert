@@ -4,6 +4,11 @@
     <string name="app_name" translatable="false">P2P Rate Alert</string>
     <string name="no_rate" translatable="false">–</string>
     <string name="widget_name">Best rate now</string>
+    <string name="sample_name">Sell USDT for BDT</string>
+    <string name="sample_rate" translatable="false">134.35</string>
+    <string name="sample_fiat" translatable="false">BDT</string>
+    <string name="sample_range" translatable="false">▲ 134.45  ▼ 133.88</string>
+    <string name="sample_note" formatted="false">Better than 96% of the last 7 days</string>
     <string name="old_webview">This phone\'s web component is too old for the app. Please update “Android System WebView” in the Play Store.</string>
     <string name="update">Update</string>
 </resources>

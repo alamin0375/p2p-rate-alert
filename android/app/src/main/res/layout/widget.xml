@@ -12,12 +12,7 @@
 
     <TextView
         android:id="@+id/name"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:textColor="#ccffffff"
-        android:textSize="12sp" />
+        style="@style/WidgetLine" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -27,40 +22,20 @@
 
         <TextView
             android:id="@+id/rate"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:includeFontPadding="false"
-            android:maxLines="1"
-            android:text="@string/no_rate"
-            android:textColor="#ffffff"
-            android:textSize="28sp" />
+            style="@style/WidgetRate"
+            android:text="@string/no_rate" />
 
         <TextView
             android:id="@+id/fiat"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            android:layout_weight="1"
-            android:maxLines="1"
-            android:textColor="#ccffffff"
-            android:textSize="13sp" />
+            style="@style/WidgetFiat" />
     </LinearLayout>
 
     <TextView
         android:id="@+id/range"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:textColor="#ccffffff"
-        android:textSize="12sp" />
+        style="@style/WidgetLine" />
 
     <TextView
         android:id="@+id/note"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:textColor="@color/glow"
-        android:textSize="12sp" />
+        style="@style/WidgetLine"
+        android:textColor="@color/glow" />
 </LinearLayout>

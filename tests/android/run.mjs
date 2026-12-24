@@ -33,6 +33,16 @@ const check = (what, ok, more = "") => {
   console.log(ok ? "PASS" : "FAIL", what, ok ? "" : more);
   if (!ok) failed++;
 };
+/** What is on the screen, also outside of our app, as XML. Empty while something is still moving. */
+const screen = () => shell("rm -f /data/local/tmp/ui.xml; uiautomator dump /data/local/tmp/ui.xml > /dev/null 2>&1; cat /data/local/tmp/ui.xml 2> /dev/null || true");
+/** Taps something on the screen. `text` can be several, as a|b. */
+function tap(text) {
+  const xml = screen();
+  const [, x1, y1, x2, y2] = xml.match(new RegExp(`(?:text|content-desc)="(?:${text})"[^>]*?bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`, "i")) ?? [];
+  if (x1 === undefined) return false;
+  shell(`input tap ${(Number(x1) + Number(x2)) / 2} ${(Number(y1) + Number(y2)) / 2}`);
+  return true;
+}
 const picture = (name) => writeFileSync(join(PICTURES, `${name}.png`), execFileSync("adb", ["exec-out", "screencap", "-p"], { maxBuffer: 1e8 }));
 /** Waits for something to become true. */
 async function until(what, test, seconds = 30) {
@@ -42,7 +52,7 @@ async function until(what, test, seconds = 30) {
     if (last) return check(what, true) ?? last;
     await sleep(500);
   }
-  check(what, false, String(last));
+  check(what, false, `${last}\n  on the screen: ${[...screen().matchAll(/(?:text|content-desc)="([^"]+)"/g)].map((m) => m[1]).join(" | ")}`);
   return null;
 }
 
@@ -90,6 +100,9 @@ shell(`mkdir -p ${trusted} && cp /data/local/tmp/ca.pem ${trusted}/${name} && ch
 shell(`settings put global http_proxy 10.0.2.2:${proxy.address().port}`);
 spawnSync("adb", ["uninstall", APP]);
 adb("install", APK);
+// A slow test phone is busy long after its start, and says "System UI isn't responding" meanwhile.
+shell("settings put global hide_error_dialogs 1; timeout 90 am wait-for-broadcast-idle > /dev/null 2>&1 || true");
+for (let i = 0; i < 5 && tap("Wait"); i++) await sleep(5000);
 shell("logcat -c");
 
 const notices = () => shell(`dumpsys notification --noredact`).split(/NotificationRecord\(/).slice(1).filter((x) => x.includes(`pkg=${APP}`) && !x.includes("mArchive")).map((x) => ({
@@ -156,23 +169,11 @@ look();
 const near = await until("closed, and close to the target: a loud alert", () => find("loud_bell"));
 check("it says what happened", near?.title === "Almost at target: 134.57 BDT" && near?.text?.includes("500 USDT = 67,285 BDT"), JSON.stringify(near));
 check("with the two buttons", near?.actions.join() === "All offers,I sold it", JSON.stringify(near?.actions));
-shell("cmd statusbar expand-notifications");
-await sleep(2500);
+/** Opens the notifications and waits until a text is there. */
+const panel = (what, text) => until(what, () => (shell("cmd statusbar expand-notifications"), new RegExp(`"${text}"`, "i").test(screen())), 40);
+await panel("the notification shows its buttons", "I sold it");
 picture("5-notification");
-
-/** Taps something outside of our page. `text` can be several, as a|b. */
-const tap = async (text) => {
-  shell("uiautomator dump /data/local/tmp/ui.xml");
-  const xml = shell("cat /data/local/tmp/ui.xml");
-  const [, x1, y1, x2, y2] = xml.match(new RegExp(`(?:text|content-desc)="(?:${text})"[^>]*?bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`, "i")) ?? [];
-  if (x1 === undefined) {
-    console.log("  on the screen:", [...xml.matchAll(/(?:text|content-desc)="([^"]+)"/g)].map((m) => m[1]).join(" | "));
-    return false;
-  }
-  shell(`input tap ${(Number(x1) + Number(x2)) / 2} ${(Number(y1) + Number(y2)) / 2}`);
-  return true;
-};
-check('"I sold it" can be pressed there', await tap("I sold it"));
+check('"I sold it" can be pressed there', tap("I sold it"));
 await until("then it is silent until the next payment", async () => JSON.parse(await page.evaluate(() => window.phone.load("me"))).watches[0].waiting === true);
 check("and the alert is gone", !find("loud_bell"));
 shell("cmd statusbar collapse");
@@ -189,8 +190,7 @@ await page.evaluate(() => window.goTo("settings"));
 await button("testCallButton").click();
 const ring = await until("Call me rings", () => find("call"));
 check("until someone looks", ring?.insistent === true, JSON.stringify(ring));
-shell("cmd statusbar expand-notifications");
-await sleep(2000);
+await panel("and is on top of the notifications", "Test call");
 picture("6-call");
 shell("cmd notification cancel_all 2>/dev/null; cmd statusbar collapse");
 await page.locator("main").evaluate((main) => (main.scrollTop = 420));
@@ -199,12 +199,20 @@ picture("7-settings");
 
 await button("addWidget").click();
 await sleep(3000);
+await until("Android offers the widget", () => /Add to home screen|Add automatically/i.test(screen()));
 picture("8-widget");
-if (await tap("Add to home screen|ADD AUTOMATICALLY|Add automatically")) await sleep(2000);
+tap("Add to home screen|Add automatically");
+const widgets = () => shell("dumpsys appwidget").split(/\nWidgets:/)[1]?.split(/\nHosts:/)[0] ?? "";
+await until("the widget is added", () => widgets().includes(`${APP}.RateWidget`));
 shell("input keyevent KEYCODE_HOME");
-await sleep(2500);
+let page2 = false;
+await until("and shows the rate on the home screen", async () => {
+  if (/"135\.40"/.test(screen())) return true;
+  shell((page2 = !page2) ? "input swipe 900 1100 100 1100 250" : "input keyevent KEYCODE_HOME"); // it may be on the next page
+  await sleep(1500);
+  return false;
+});
 picture("9-home-screen");
-check("the widget is on the home screen", shell("dumpsys appwidget").includes(`${APP}/${APP}.RateWidget`));
 
 adb("install", "-r", APK);
 await until("after an update it goes on by itself", () => shell(`dumpsys activity services ${APP}`).includes("CheckService"));
@@ -212,11 +220,43 @@ market.rate = 134.2;
 look();
 await until("with everything it knew", () => find("rate")?.title?.startsWith("134.20 BDT") || (look(), false), 60);
 
+// ---------------------------------------------------------------- A phone on the table, and one that starts again
+
+// Asleep, not charging, and without the permission to ignore the battery saver: the worst case.
+shell(`cmd deviceidle whitelist -${APP}; dumpsys battery unplug; input keyevent KEYCODE_SLEEP; dumpsys deviceidle force-idle`);
+const asked = market.asked;
+const slept = Date.now();
+market.rate = 134.9;
+await until("it goes on checking while the phone sleeps", () => market.asked >= asked + 2, 330);
+console.log(`  ${market.asked - asked} checks in ${Math.round((Date.now() - slept) / 1000)} s, phone: ${shell("dumpsys deviceidle get deep").trim()}`);
+check("and has the new rate", find("rate")?.title?.startsWith("134.90 BDT"), find("rate")?.title);
+shell("dumpsys deviceidle unforce; dumpsys battery reset; input keyevent KEYCODE_WAKEUP");
+
+market.rate = 133.7;
+adb("reboot");
+await sleep(15000);
+adb("wait-for-device");
+await until("the phone starts again", () => shell("getprop sys.boot_completed").trim() === "1", 300);
+await until("and the app goes on by itself", () => find("rate")?.title?.startsWith("133.70 BDT"), 240);
+
+// ---------------------------------------------------------------- The file people download
+
+shell("settings put global http_proxy :0");
+adb("uninstall", APP);
+adb("install", join(root, "download/p2p-rate-alert.apk"));
+shell(`am start -W -n ${APP}/.MainActivity`);
+await until("the released app starts", () => /set it up for you/.test(screen()), 60);
+tap("Start");
+await until("it asks for notifications", () => tap("Allow"), 20);
+await until("and shows its first screen", () => /Best rate to sell/.test(screen()), 60);
+await sleep(8000);
+picture("10-released");
+console.log("  with the real Binance:", find("rate")?.title);
+
 const log = shell("logcat -d");
 check("no crash", !/FATAL EXCEPTION[^]*?p2pratealert/.test(log) && !new RegExp(`Fatal signal.*${APP.slice(-15)}`).test(log), log.match(/FATAL EXCEPTION[^]{0,1500}/)?.[0]);
 const complaints = log.split("\n").filter((line) => /chromium.*(CONSOLE|Uncaught)/.test(line) && /error|uncaught/i.test(line));
 check("no errors on the pages", !complaints.length, complaints.join("\n"));
 
-shell("settings put global http_proxy :0");
 console.log(failed ? `${failed} FAILED` : "ALL GOOD");
 process.exit(failed ? 1 : 0);

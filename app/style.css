@@ -209,6 +209,8 @@ option { background: var(--card); color: var(--ink); }
 @container (max-width: 270px) { .goalrow.stack { flex-direction: column; align-items: start; } }
 .goalrow form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; width: 100%; }
 .goalrow label { flex: 1 1 110px; display: grid; gap: 5px; }
+.goalrow .act { display: flex; align-items: center; gap: 8px; flex-basis: 100%; }
+@container (min-width: 480px) { .goalrow .act { flex-basis: auto; } .goalrow form .outlook { order: 1; } }
 .goalrow input { border-color: transparent !important; background: rgb(255 255 255 / .14) !important; color: #fff; }
 .goalrow input::placeholder, .goalrow em { color: rgb(255 255 255 / .75); }
 

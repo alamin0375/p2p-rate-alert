@@ -16,6 +16,10 @@ public final class RateWidget extends AppWidgetProvider {
     }
 
     static void draw(Context context) {
+        AppWidgetManager.getInstance(context).updateAppWidget(new ComponentName(context, RateWidget.class), view(context));
+    }
+
+    static RemoteViews view(Context context) {
         JSONObject shown = Notices.shown(context);
         RemoteViews view = new RemoteViews(context.getPackageName(), R.layout.widget);
         view.setTextViewText(R.id.name, shown.optString("name", context.getString(R.string.app_name)));
@@ -26,6 +30,6 @@ public final class RateWidget extends AppWidgetProvider {
         view.setTextViewText(R.id.note, note);
         view.setViewVisibility(R.id.note, note.isEmpty() ? View.GONE : View.VISIBLE);
         view.setOnClickPendingIntent(android.R.id.background, Notices.openApp(context, "home"));
-        AppWidgetManager.getInstance(context).updateAppWidget(new ComponentName(context, RateWidget.class), view);
+        return view;
     }
 }
