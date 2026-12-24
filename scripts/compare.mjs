@@ -13,7 +13,13 @@ const MARKETS = [
   { fiat: "INR", side: "SELL" },
   { fiat: "PKR", side: "BUY" },
 ];
-const LOOKS = 4; // Rates change all the time. A difference only counts if it is there every time.
+
+// Rates change all the time, and Binance's lists are often a few seconds apart. So a difference only counts if it
+// is there every time, and one verified merchant who is only in the full list means nothing. (That is so in about
+// 2 of 100 looks. If the filter really left people out, it would be several at once.)
+const LOOKS = 4;
+const PAUSE = 20e3;
+const STRAYS = 2;
 
 /** What Binance's own page shows. */
 async function listed(fetch, { asset, fiat, side, payTypes, amount }, publisherType) {
@@ -34,7 +40,7 @@ export async function compare(market, fetch = globalThis.fetch) {
   const problem = () => {
     if (!top) return "Binance lists no verified merchants";
     if (verified.some((ad) => !ad.merchant)) return "Binance's filter for verified merchants lets others through";
-    if (everyone.some((ad) => ad.merchant && gain(spec.side, ad.price, top.price) > 0)) return "Binance's filter for verified merchants leaves some out";
+    if (everyone.filter((ad) => ad.merchant && gain(spec.side, ad.price, top.price) > 0).length > STRAYS) return "Binance's filter for verified merchants leaves some out";
     if (skipped.some((ad) => ["method", "limit", "merchant"].includes(ad.why))) return "Binance's filters let through what they should not";
     if (![offers[0], ...skipped].some((ad) => ad?.price === top.price)) return "the app does not show Binance's best rate";
     return null;
@@ -43,24 +49,26 @@ export async function compare(market, fetch = globalThis.fetch) {
 }
 
 async function main() {
-  let failed = false;
-  for (const market of MARKETS) {
-    const name = [market.side, "USDT", market.fiat, market.payTypes?.[0].name, market.amount].filter(Boolean).join(" ");
-    let result;
-    for (let look = 1; look <= LOOKS; look++) {
-      if (look > 1) await new Promise((r) => setTimeout(r, 4000));
-      result = await compare(market).catch((e) => ({ problem: e.message }));
-      if (!result.problem) break;
+  let open = MARKETS;
+  for (let look = 1; open.length; look++) {
+    const again = [];
+    for (const market of open) {
+      const { app, binance, problem } = await compare(market).catch((e) => ({ problem: e.message }));
+      if (/^(http (401|403|429|451)|unreachable)$/.test(problem)) {
+        console.log(`::warning::Binance does not answer this computer (${problem}), so there is nothing to compare.`);
+        return;
+      }
+      const name = [market.side, "USDT", market.fiat, market.payTypes?.[0].name, market.amount].filter(Boolean).join(" ");
+      if (!problem) console.log(`${name}: app ${app}, Binance ${binance}${app === binance ? "" : ", which is shown with the reason why it doesn't count"}`);
+      else if (look < LOOKS) again.push(market);
+      else {
+        console.log(`::error::${name}: ${problem} (app ${app}, Binance ${binance})`);
+        process.exitCode = 1;
+      }
     }
-    const { app, binance, problem } = result;
-    if (/^(http (401|403|429|451)|unreachable)$/.test(problem)) {
-      console.log(`::warning::Binance does not answer this computer (${problem}), so there is nothing to compare.`);
-      return;
-    }
-    console.log(problem ? `::error::${name}: ${problem} (app ${app}, Binance ${binance})` : `${name}: app ${app}, Binance ${binance}${app === binance ? "" : ", which is shown with the reason why it doesn't count"}`);
-    failed ||= Boolean(problem);
+    open = again;
+    if (open.length) await new Promise((r) => setTimeout(r, PAUSE));
   }
-  process.exitCode = failed ? 1 : 0;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) await main();

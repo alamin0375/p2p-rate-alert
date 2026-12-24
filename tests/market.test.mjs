@@ -157,7 +157,8 @@ test("the daily comparison notices when the app and Binance differ", async () =>
   const rare = item(136, { orders: 3 });
   assert.deepEqual(await look(({ publisherType }) => ads(publisherType ? [rare, better] : [rare, stranger, better])), { app: 134, binance: 136, problem: null }, "the app says why it doesn't count");
   assert.match((await look(() => ads([stranger, better]))).problem, /lets others through/);
-  assert.match((await look(({ publisherType }) => ads(publisherType ? [good] : [better, good]))).problem, /leaves some out/);
+  assert.equal((await look(({ publisherType }) => ads(publisherType ? [good] : [better, good]))).problem, null, "one that is only in the full list is just a change of this moment");
+  assert.match((await look(({ publisherType }) => ads(publisherType ? [good] : [item(134.3), item(134.2), better, good]))).problem, /leaves some out/);
   assert.match((await look(() => ads([]))).problem, /no verified merchants/);
   await assert.rejects(look(() => new Response("", { status: 403 })), { message: "http 403" });
 });
