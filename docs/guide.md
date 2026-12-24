@@ -165,7 +165,7 @@ If you get no alerts at all, the alert may be waiting for your next payment, or 
 
 Two permissions make it work: notifications, and working in the background. The app reminds you if one is missing. Some phones close apps to save power, for example Xiaomi, Oppo, Vivo and Realme. If alerts stop after a while, allow *Autostart* for the app in the phone's settings.
 
-An app on a phone can only work while the phone is on and online. For alerts at any time, connect it to a [bot](#connect-the-app-or-the-extension-to-a-bot).
+It goes on by itself after you restart the phone. When the phone was offline, for example in airplane mode, it looks at the rate as soon as it is back online. What happened in between, it can't know. For alerts at any time, connect it to a [bot](#connect-the-app-or-the-extension-to-a-bot).
 
 **iPhone.** Use the Telegram bot. To have the app on your home screen, send `/app` to the bot, open the link in Safari, tap **Share**, then **Add to Home Screen**.
 

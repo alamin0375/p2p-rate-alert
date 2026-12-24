@@ -4,6 +4,7 @@
 
 **An Android app**
 - Works on its own, without a server: it checks the rate in the background and tells you, also when the app is closed.
+- Keeps going while the phone sleeps and after it was restarted, and looks at once when the phone is back online.
 - Shows the rate in the notification bar, and on your home screen if you like.
 
 **Only after you get paid**
