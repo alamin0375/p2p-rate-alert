@@ -44,6 +44,13 @@ function tap(text) {
   return true;
 }
 const picture = (name) => writeFileSync(join(PICTURES, `${name}.png`), execFileSync("adb", ["exec-out", "screencap", "-p"], { maxBuffer: 1e8 }));
+/** All texts on the screen, to find out what went wrong. */
+const texts = () => [...screen().matchAll(/(?:text|content-desc)="([^"]+)"/g)].map((m) => m[1]).join(" | ");
+process.on("uncaughtException", (e) => {
+  picture("0-stopped-here");
+  console.log(`FAIL stopped: ${e.stack}\n  on the screen: ${texts()}`);
+  process.exit(1);
+});
 /** Waits for something to become true. */
 async function until(what, test, seconds = 30) {
   let last;
@@ -52,13 +59,13 @@ async function until(what, test, seconds = 30) {
     if (last) return check(what, true) ?? last;
     await sleep(500);
   }
-  check(what, false, `${last}\n  on the screen: ${[...screen().matchAll(/(?:text|content-desc)="([^"]+)"/g)].map((m) => m[1]).join(" | ")}`);
+  check(what, false, `${last}\n  on the screen: ${texts()}`);
   return null;
 }
 
 // ---------------------------------------------------------------- Pretend Binance, behind a real certificate
 
-const market = { rate: 134.35, asked: 0 };
+const market = { rate: 134.35, asked: [] };
 const folder = mkdtempSync(join(tmpdir(), "p2p-"));
 const ssl = (...args) => execFileSync("openssl", args, { cwd: folder, stdio: "pipe" }).toString();
 ssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-days", "2", "-subj", "/CN=Test only", "-addext", "basicConstraints=critical,CA:TRUE");
@@ -70,7 +77,7 @@ const site = createWebServer({ key: readFileSync(join(folder, "site.key")), cert
   req.resume();
   const methods = ["bKash", "Nagad", "Rocket", "Bank Transfer", "Upay"].map((name) => ({ identifier: name.replace(" ", ""), tradeMethodName: name }));
   const offers = () => [offer(market.rate, { name: "PadmaTrade" }), offer(market.rate - 0.06, { name: "QuickTaka" }), offer(market.rate - 0.1, { name: "SylhetCoins" }), offer(market.rate - 0.15, { name: "MeghnaP2P" })];
-  if (req.url.includes("adv/search")) market.asked++;
+  if (req.url.includes("adv/search")) market.asked.push(Date.now());
   res.setHeader("content-type", "application/json");
   res.end(JSON.stringify(req.url.includes("trade-methods") ? { code: "000000", data: methods } : req.url.includes("adv/search") ? { code: "000000", data: offers() } : { version: "0.0.1" }));
 }).listen(0);
@@ -112,7 +119,13 @@ const find = (channel) => notices().find((n) => n.channel === channel);
 
 // ---------------------------------------------------------------- The first visit
 
-shell(`am start -W -n ${APP}/.MainActivity`);
+/** Brings our screens to the front. */
+async function front() {
+  shell(`am start -W -n ${APP}/.MainActivity`);
+  for (let i = 0; i < 40 && !shell("dumpsys window | grep mCurrentFocus || true").includes(APP); i++) await sleep(500);
+  await sleep(500);
+}
+await front();
 const [device] = await _android.devices();
 device.setDefaultTimeout(60000 * PATIENCE);
 /** The page of the screens; the engine has a page of its own. */
@@ -120,14 +133,17 @@ async function open() {
   for (let i = 0; i < 60; i++) {
     for (const view of device.webViews().filter((v) => v.pkg() === APP)) {
       const page = await view.page().catch(() => null);
-      for (const p of page?.context().pages() ?? []) if (p.url().includes("page.html")) return p;
+      for (const p of page?.context().pages() ?? []) {
+        if (!p.url().includes("page.html")) continue;
+        p.setDefaultTimeout(30000 * PATIENCE);
+        return p;
+      }
     }
     await sleep(1000);
   }
   throw new Error("The app has no page");
 }
-const page = await open();
-page.setDefaultTimeout(30000 * PATIENCE);
+let page = await open();
 const button = (key) => page.getByRole("button", { name: T[key], exact: true }).first();
 
 await until("the first questions are there", () => page.getByText(T.welcomeTitle).isVisible());
@@ -135,16 +151,18 @@ picture("1-first-questions");
 await page.getByRole("button", { name: "bKash", exact: true }).click();
 await page.getByText(T.runsReadySell, { exact: true }).click();
 await button("welcomeGo").click();
-await sleep(2500);
+await until("Android asks whether it may notify", () => /"Allow"/.test(screen()));
 picture("2-asks-for-notifications");
-check("Android asks whether it may notify", shell("dumpsys activity activities").includes("GrantPermissionsActivity"));
-shell(`pm grant ${APP} android.permission.POST_NOTIFICATIONS`);
-shell(`cmd deviceidle whitelist +${APP}`);
-shell("input keyevent KEYCODE_BACK");
-await sleep(2000);
+tap("Allow");
 await until("it waits for a payment", () => page.locator(".hero").getByText(T.waitingSell).isVisible());
 await until("the rate comes from Binance, through the phone", async () => /134\.35/.test(await page.locator(".hero").innerText()));
+await until("it asks to keep working in the background", () => page.getByText(T.needBattery).isVisible());
 picture("3-waiting");
+await button("allow").click();
+await until("Android asks about that too", () => /run in (the )?background/i.test(screen())); // our own page has a button "Allow" as well
+tap("Allow");
+await until("and allows it", () => shell("dumpsys deviceidle whitelist").includes(APP));
+await until("then the reminder is gone", async () => !(await page.getByText(T.needBattery).isVisible()));
 
 // ---------------------------------------------------------------- Working in the background
 
@@ -184,15 +202,15 @@ check("without telling anything", !find("loud_bell"));
 
 // ---------------------------------------------------------------- Call me, widget, restart
 
-shell(`am start -n ${APP}/.MainActivity`);
-await sleep(1500);
+await front();
 await page.evaluate(() => window.goTo("settings"));
 await button("testCallButton").click();
 const ring = await until("Call me rings", () => find("call"));
 check("until someone looks", ring?.insistent === true, JSON.stringify(ring));
 await panel("and is on top of the notifications", "Test call");
 picture("6-call");
-shell("cmd notification cancel_all 2>/dev/null; cmd statusbar collapse");
+shell("cmd statusbar collapse");
+await front();
 await page.locator("main").evaluate((main) => (main.scrollTop = 420));
 await sleep(500);
 picture("7-settings");
@@ -222,15 +240,22 @@ await until("with everything it knew", () => find("rate")?.title?.startsWith("13
 
 // ---------------------------------------------------------------- A phone on the table, and one that starts again
 
+await front();
+page = await open();
+await button("gotPaid").click();
+await button("startAlerts").click();
+await until("paid again", () => page.locator(".hero").getByText("500 USDT").isVisible());
+shell("input keyevent KEYCODE_HOME");
 // Asleep, not charging, and without the permission to ignore the battery saver: the worst case.
 shell(`cmd deviceidle whitelist -${APP}; dumpsys battery unplug; input keyevent KEYCODE_SLEEP; dumpsys deviceidle force-idle`);
-const asked = market.asked;
+await sleep(5000);
 const slept = Date.now();
+const looks = () => market.asked.filter((t, i, all) => t > slept && t - (all[i - 1] ?? 0) > 20000).map((t) => Math.round((t - slept) / 1000)); // one look can ask for several pages
 market.rate = 134.9;
-await until("it goes on checking while the phone sleeps", () => market.asked >= asked + 2, 330);
-console.log(`  ${market.asked - asked} checks in ${Math.round((Date.now() - slept) / 1000)} s, phone: ${shell("dumpsys deviceidle get deep").trim()}`);
-check("and has the new rate", find("rate")?.title?.startsWith("134.90 BDT"), find("rate")?.title);
-shell("dumpsys deviceidle unforce; dumpsys battery reset; input keyevent KEYCODE_WAKEUP");
+await until("it goes on checking while the phone sleeps", () => looks().length >= 2, 330);
+console.log(`  looked after ${looks().join(" and ")} seconds, phone: ${shell("dumpsys deviceidle get deep").trim()}`);
+check("and the alert arrives", find("loud_bell")?.title === "Target reached: 134.90 BDT", JSON.stringify(notices()));
+shell("dumpsys deviceidle unforce; dumpsys battery reset; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard");
 
 market.rate = 133.7;
 adb("reboot");
