@@ -137,7 +137,7 @@ picture("3-waiting");
 
 await until("the rate is in the notification bar", () => find("rate")?.title?.startsWith("134.35 BDT"));
 check("the background service runs", shell(`dumpsys activity services ${APP}`).includes("CheckService"));
-check("and is booked for the next look", shell("dumpsys alarm").includes(`${APP}/.CheckService`));
+check("and is booked for the next look", new RegExp(`ELAPSED_WAKEUP[^\\n]*${APP}[^]{0,300}?walarm\\*:check`).test(shell("dumpsys alarm")), shell("dumpsys alarm").split("\n").filter((x) => x.includes(APP)).slice(0, 8).join("\n"));
 
 await button("gotPaid").click();
 await page.locator(".hero [data-field=amount]").fill("500");
@@ -160,10 +160,15 @@ shell("cmd statusbar expand-notifications");
 await sleep(2500);
 picture("5-notification");
 
+/** Taps something outside of our page. `text` can be several, as a|b. */
 const tap = async (text) => {
   shell("uiautomator dump /data/local/tmp/ui.xml");
-  const [, x1, y1, x2, y2] = shell("cat /data/local/tmp/ui.xml").match(new RegExp(`text="${text}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`, "i")) ?? [];
-  if (x1 === undefined) return false;
+  const xml = shell("cat /data/local/tmp/ui.xml");
+  const [, x1, y1, x2, y2] = xml.match(new RegExp(`(?:text|content-desc)="(?:${text})"[^>]*?bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`, "i")) ?? [];
+  if (x1 === undefined) {
+    console.log("  on the screen:", [...xml.matchAll(/(?:text|content-desc)="([^"]+)"/g)].map((m) => m[1]).join(" | "));
+    return false;
+  }
   shell(`input tap ${(Number(x1) + Number(x2)) / 2} ${(Number(y1) + Number(y2)) / 2}`);
   return true;
 };
