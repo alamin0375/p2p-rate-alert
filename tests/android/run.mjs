@@ -44,6 +44,13 @@ function tap(text, [place] = places(text)) {
   if (place) shell(`input tap ${place.x} ${place.y}`);
   return Boolean(place);
 }
+/** The colour of the screen at a place, as #rrggbb. Negative numbers count from the end. */
+function colour(x, y) {
+  const data = execFileSync("adb", ["exec-out", "screencap"], { maxBuffer: 1e8 }); // width, height, format, colour space, then 4 bytes for each point
+  const [width, height] = [data.readUInt32LE(0), data.readUInt32LE(4)];
+  const at = data.length - width * height * 4 + ((y < 0 ? height + y : y) * width + (x < 0 ? width + x : x)) * 4;
+  return `#${data.subarray(at, at + 3).toString("hex")}`;
+}
 const picture = (name) => writeFileSync(join(PICTURES, `${name}.png`), execFileSync("adb", ["exec-out", "screencap", "-p"], { maxBuffer: 1e8 }));
 /** All texts on the screen, to find out what went wrong. */
 const texts = () => [...screen().matchAll(/(?:text|content-desc)="([^"]+)"/g)].map((m) => m[1]).join(" | ");
@@ -120,9 +127,24 @@ shell("settings put global hide_error_dialogs 1; timeout 90 am wait-for-broadcas
 for (let i = 0; i < 5 && tap("Wait"); i++) await sleep(5000);
 shell("logcat -c");
 
-const notices = () => shell(`dumpsys notification --noredact`).split(/NotificationRecord\(/).slice(1).filter((x) => x.includes(`pkg=${APP}`) && !x.includes("mArchive")).map((x) => ({
-  channel: x.match(/Notification\(channel=(\S+)/)?.[1], title: x.match(/android\.title=\S+ \((.*)\)/)?.[1], text: x.match(/android\.bigText=\S+ \((.*?)\)\n/s)?.[1], actions: [...x.matchAll(/\[\d+\] "(.*?)"/g)].map((m) => m[1]), insistent: /flags=\S*INSISTENT/.test(x),
-}));
+/** Our notifications right now. Android also mentions them elsewhere in this long list, but there without a title. */
+const notices = () =>
+  shell("dumpsys notification --noredact")
+    .split(/NotificationRecord\(/)
+    .slice(1)
+    .filter((x) => x.includes(`pkg=${APP}`) && !x.includes("mArchive"))
+    .map((x) => {
+      const [, flags] = x.match(/Notification\(channel=[^\n]*? flags=(\S+)/) ?? []; // names since Android 15, a number before
+      return {
+        channel: x.match(/Notification\(channel=(\S+)/)?.[1],
+        category: x.match(/Notification\(channel=[^\n]*? category=(\w+)/)?.[1],
+        title: x.match(/android\.title=\S+ \((.*)\)/)?.[1],
+        text: x.match(/android\.bigText=\S+ \((.*?)\)\n/s)?.[1],
+        actions: [...x.matchAll(/\[\d+\] "(.*?)"/g)].map((m) => m[1]),
+        insistent: /INSISTENT/.test(flags) || (Number(flags) & 4) === 4,
+      };
+    })
+    .filter((x) => x.title);
 const find = (channel) => notices().find((n) => n.channel === channel);
 
 // ---------------------------------------------------------------- The first visit
@@ -170,6 +192,8 @@ await button("allow").click();
 await until("Android asks about that too", () => /run in (the )?background/i.test(screen())); // our own page has a button "Allow" as well
 tap("Allow");
 await until("and allows it", () => shell("dumpsys deviceidle whitelist").includes(APP));
+const bars = () => `${colour(3, 3)} ${colour(3, -3)}`;
+if (!(await until("the bars at the top and the bottom belong to the app", () => bars() === "#f5f5f5 #ffffff"))) console.log("  but they are", bars());
 await until("then the reminder is gone", async () => !(await page.getByText(T.needBattery).isVisible()));
 
 // ---------------------------------------------------------------- Working in the background
@@ -205,7 +229,7 @@ const panel = (what, title, text = title) =>
     if (ours) tap("", places("Expand", xml).sort((a, b) => Math.abs(a.y - ours.y) - Math.abs(b.y - ours.y)));
     return false;
   }, 40);
-check("Android treats it as a reminder, which is never muted", /category=reminder/.test(shell("dumpsys notification --noredact").split("NotificationRecord(").find((x) => x.includes("channel=loud_bell")) ?? ""));
+check("Android treats it as a reminder, which is never muted", near?.category === "reminder", near?.category);
 await panel("the notification shows its buttons", "Almost at target: 134\\.57 BDT", "I sold it");
 picture("5-notification");
 check('"I sold it" can be pressed there', tap("I sold it"));

@@ -91,6 +91,7 @@ public final class MainActivity extends Activity {
     }
 
     /** Colours around the page follow its brightness. */
+    @SuppressWarnings("deprecation") // the bars only need a colour before Android 15; newer versions show what is behind them
     void look(boolean dark) {
         int panel = getColor(dark ? R.color.panel_dark : R.color.panel_light);
         int menu = getColor(dark ? R.color.menu_dark : R.color.menu_light);
@@ -98,12 +99,15 @@ public final class MainActivity extends Activity {
         top.setBackgroundColor(panel);
         bottom.setBackgroundColor(menu);
         if (page != null) page.setBackgroundColor(panel);
+        if (Build.VERSION.SDK_INT < 35) {
+            getWindow().setStatusBarColor(panel);
+            getWindow().setNavigationBarColor(menu);
+        }
+        if (Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(false); // or Android puts a grey veil on it
         if (Build.VERSION.SDK_INT >= 30) {
             int lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             getWindow().getInsetsController().setSystemBarsAppearance(dark ? 0 : lightBars, lightBars);
         } else {
-            getWindow().setStatusBarColor(panel);
-            getWindow().setNavigationBarColor(menu);
             getWindow().getDecorView().setSystemUiVisibility(dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         }
     }
