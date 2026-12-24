@@ -25,11 +25,11 @@ export function outlook(app, look, use) {
       icon(ICONS[chance.level]),
       h("p", {}, chanceText(app.lang, chance, price), chance.try && use && [" ", button(app.say("chanceTry", { rate: fmtRate(chance.try) }), () => use(chance.try), { kind: "text" })]),
     );
-    if (!hard || !spec.merchantOnly) return;
+    if (!hard || spec.unverified) return;
     // Verified merchants are safer but pay a little less. Say what the rest of the market pays.
     await new Promise((r) => setTimeout(r, 600)); // while someone types, only the last number counts
     if (mine !== latest) return;
-    const { offers = [] } = await app.host.api("POST", "/preview", { spec: { ...spec, merchantOnly: false } }).catch(() => ({}));
+    const { offers = [] } = await app.host.api("POST", "/preview", { spec: { ...spec, unverified: true } }).catch(() => ({}));
     if (mine !== latest || !offers.length || gain(spec.side, offers[0].price, price) < 0.005) return;
     el.lastChild.append(h("small", {}, app.say("chanceMerchants", { rate: fmtRate(offers[0].price) })));
   };

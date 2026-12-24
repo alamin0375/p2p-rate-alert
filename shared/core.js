@@ -30,7 +30,7 @@ export const DEFAULT_SPEC = {
   payTypes: [], // [{ id, name }], empty = any
   amount: null, // how much you trade
   unit: "asset", // the amount is in the coin ("asset") or in the currency ("fiat")
-  merchantOnly: false,
+  unverified: false, // also count traders who are not verified merchants
   minFinish: 90, // percent
   minOrders: 20, // last 30 days
   blocked: [], // trader names that never count
@@ -80,6 +80,12 @@ const text = (value, max) => String(value ?? "").replace(/[\u0000-\u001f]/g, " "
 const oneOf = (value, list, fallback) => (list.includes(value) ? value : fallback);
 
 /** Keeps only known fields with sane values. Everything from outside goes through here. */
+/**
+ * Until version 2.1, everyone counted unless `merchantOnly` was set. Now only verified merchants do, unless
+ * someone includes the others. This reads an old alert the way it was meant then, so its history can be found.
+ */
+export const asBefore = (spec) => (spec.unverified === undefined ? { ...spec, unverified: !spec.merchantOnly } : spec);
+
 export function cleanSpec(input) {
   const s = input ?? {};
   const r = s.rules ?? {};
@@ -97,7 +103,7 @@ export function cleanSpec(input) {
       .map((p) => ({ id: p.id, name: text(p.name || p.id, 60) })),
     amount: number(s.amount, "amount") || null,
     unit: oneOf(s.unit, ["asset", "fiat"], "asset"),
-    merchantOnly: flag(s.merchantOnly, false),
+    unverified: flag(s.unverified, false),
     minFinish: number(s.minFinish, "minFinish", { max: 100, fallback: 0 }),
     minOrders: Math.round(number(s.minOrders, "minOrders", { max: 1e6, fallback: 0 })),
     blocked: [...new Set((Array.isArray(s.blocked) ? s.blocked : []).map((n) => text(n, 60)).filter(Boolean))].slice(0, 50),
@@ -175,10 +181,15 @@ export function cleanProfile(patch, before = DEFAULT_PROFILE) {
 }
 
 /** Identifies the price series. Alerts with the same filters share one history. */
+/** The part of an alert that says which offers count, without its name, its rules or its target. */
+export const filtersOf = ({ side, asset, fiat, payTypes, amount, unit, unverified, minFinish, minOrders, blocked }) => ({
+  side, asset, fiat, payTypes, amount, unit, unverified, minFinish, minOrders, blocked,
+});
+
 export const seriesKey = (s) =>
   JSON.stringify([
     s.side, s.asset, s.fiat, s.payTypes.map((p) => p.id).sort(),
-    s.amount ? [s.amount, s.unit] : 0, s.merchantOnly, s.minFinish, s.minOrders, [...s.blocked].sort(),
+    s.amount ? [s.amount, s.unit] : 0, !s.unverified, s.minFinish, s.minOrders, [...s.blocked].sort(),
   ]);
 
 export const sameMarket = (a, b) => a.side === b.side && a.asset === b.asset && a.fiat === b.fiat;
@@ -480,11 +491,12 @@ export function heldUntil({ quiet, zone }, entry, now) {
 }
 
 /** Everything a screen shows about one alert, worked out from its price series. */
-export function viewOf(spec, series, zone, now) {
+export function viewOf(spec, series, zone, now, patience = 0) {
   const track = series?.track ?? emptyTrack();
   const offers = series?.offers ?? [];
   const price = offers[0]?.price ?? null;
   const day = range(track, 24, now);
+  const error = series?.error && !(series.checkedAt > now - patience) ? series.error : null;
   const recent = track.fine.filter((r) => r[0] > now - 24 * HOUR);
   // The line shows the best rate of each step, so its top is the same number as the day's highest.
   const line = (rows) => {
@@ -497,11 +509,11 @@ export function viewOf(spec, series, zone, now) {
     offers,
     skipped: series?.skipped ?? [],
     checkedAt: series?.checkedAt ?? null,
-    error: series?.error ?? null,
+    error,
     day,
     dayAgo: recent.length && recent[0][0] < now - 20 * HOUR ? recent[0][3] : null,
     rank: price ? rankOf(track, spec.side, price, now) : null,
-    flatFor: price && !series.error ? flatFor(track, price, spec.rules.flat.band ?? auto("band", price), now) : 0,
+    flatFor: price && !error ? flatFor(track, price, spec.rules.flat.band ?? auto("band", price), now) : 0,
     chart: { day: line(recent), week: line(track.hours.filter((r) => r[0] > now - 168 * HOUR)) },
     hours: bestHours(track, spec.side, zoneOffset(zone, now)),
   };

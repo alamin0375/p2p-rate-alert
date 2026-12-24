@@ -7,6 +7,7 @@ import { button, choice, link, number, pill, round } from "./controls.js";
 import { h, icon } from "./dom.js";
 import { edit } from "./editor.js";
 import { outlook } from "./outlook.js";
+import { acceptRisk } from "./risk.js";
 import { isNew, welcome } from "./welcome.js";
 
 export function home(app) {
@@ -18,6 +19,7 @@ export function home(app) {
   const { spec, view } = watch;
   const title = watchTitle(app.lang, spec);
   const { watches } = app.snap;
+  const needsHelp = app.helped && !watch.paused && !(view.checkedAt > Date.now() - 10 * 60e3);
   return [
     h(
       "div",
@@ -27,7 +29,7 @@ export function home(app) {
         pill(watches.map((w) => [w.id, watchTitle(app.lang, w.spec)]), watch.id, (id) => ((app.selected = id), app.render(true)), app.t("whichAlert")),
       round("filter", app.t("editFilters"), () => edit(app, watch)),
     ),
-    view.error && app.banner(app.t("binanceDown")),
+    needsHelp ? app.banner(app.t("blindBanner")) : view.error && app.banner(app.t("binanceDown")),
     app.host.phone && permissions(app),
     h("div", { class: "home" }, hero(app, watch), extremes(app, watch), money(app, watch), history(app, watch), bestTime(app, watch), offers(app, watch)),
   ];
@@ -36,7 +38,7 @@ export function home(app) {
 /** On a phone, alerts only arrive if the person allows it. */
 function permissions(app) {
   const { notifications, battery } = app.host.phone.state();
-  const missing = !notifications ? "needNotifications" : !battery && app.host.prefs.background && !app.dayAndNight ? "needBattery" : null;
+  const missing = !notifications ? "needNotifications" : !battery && app.host.prefs.background && (!app.dayAndNight || app.helped) ? "needBattery" : null;
   if (!missing) return null;
   return h("div", { class: "banner ask" }, icon("bell"), h("span", {}, app.t(missing)), button(app.t("allow"), () => app.host.phone.fix(missing === "needBattery" ? "battery" : "notifications"), { kind: "small primary" }));
 }
@@ -325,11 +327,15 @@ function offers(app, watch) {
     const save = (blocked) => app.send("/watch", { id: watch.id, spec: { ...spec, blocked } });
     save([...before, offer.trader]).then((ok) => ok && app.toast(app.t("blockedNow", { name: offer.trader }), "", { text: app.t("undo"), run: () => save(before) }));
   };
+  const include = async (unverified) => {
+    if (unverified && !(await acceptRisk(app, spec.side))) return;
+    app.send("/watch", { id: watch.id, spec: { ...latest(app, watch).spec, unverified } });
+  };
   const row = (o, skipped) =>
     h(
       "tr",
       { class: skipped ? "skipped" : "" },
-      h("td", { class: "who" }, h("span", { class: "face", "aria-hidden": "true" }, [...o.trader][0].toUpperCase()), h("span", {}, h("small", {}, app.t(o.merchant ? "merchant" : "trader")), o.trader)),
+      h("td", { class: "who" }, h("span", { class: "face", "aria-hidden": "true" }, [...o.trader][0].toUpperCase()), h("span", {}, h("small", { class: o.merchant ? "" : "risky" }, app.t(o.merchant ? "merchant" : "trader")), o.trader)),
       h("td", { class: "price" }, fmtRate(o.price)),
       h("td", { class: "pays" }, o.methods.slice(0, 3).join(", "), o.methods.length > 3 && ` +${o.methods.length - 3}`),
       h("td", { class: "limit" }, `${fmtMoney(o.min)}–${fmtMoney(o.max)}`),
@@ -341,6 +347,7 @@ function offers(app, watch) {
     "section",
     { class: "offers" },
     h("header", {}, h("div", {}, h("h2", {}, app.t("offersTitle")), h("p", {}, app.t("offersHint"))), link(app.t("allOffers"), marketUrl(spec), { kind: "btn outline" })),
+    h("p", { class: `who-counts ${spec.unverified ? "risky" : ""}` }, icon(spec.unverified ? "warn" : "shield"), h("span", {}, app.t(spec.unverified ? "everyoneCounts" : "onlyVerified")), " ", button(app.t(spec.unverified ? "backToVerified" : "includeOthers"), () => include(!spec.unverified), { kind: "text" })),
     h(
       "table",
       {},

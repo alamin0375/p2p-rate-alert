@@ -1,10 +1,10 @@
 // The Telegram conversation. Works on its own by just sending a rate, so people
 // you share the bot with never have to open the app.
 import { HOUR, MAX_WATCHES, SpecError, auto, chanceOf, viewOf } from "../shared/core.js";
-import { chanceText, fmtGap, fmtMoney, fmtRate, fmtSpan, partOfDay, rankText, ruleTexts, targetFrom, watchTitle, worth } from "../shared/alerts.js";
+import { chanceText, fmtGap, fmtMoney, fmtRate, fmtSpan, partOfDay, rankText, ruleTexts, sightText, targetFrom, watchTitle, worth } from "../shared/alerts.js";
 import { marketUrl, offerUrl } from "../shared/market.js";
 import { t } from "../shared/words.js";
-import { ApiError } from "./engine.js";
+import { ApiError, FRESH } from "./engine.js";
 import { ALLOW } from "./calls.js";
 import { randomCode, sha256 } from "./crypto.js";
 import { appButton, doneText, message } from "../shared/messages.js";
@@ -67,7 +67,8 @@ export async function newSession(engine, userId, label) {
 
 /** A link that gives someone else a copy of an alert, without what is only about its owner. */
 export async function shareLink(engine, watch) {
-  const spec = { ...watch.spec, name: "", amount: null, blocked: [], when: "always" };
+  // Whoever gets it decides for themselves about traders who are not verified, after reading the warning.
+  const spec = { ...watch.spec, name: "", amount: null, blocked: [], when: "always", unverified: false };
   const code = (await sha256(JSON.stringify(spec))).slice(0, 20);
   saveCode(engine, "share", spec, SHARE_LIFE, code);
   return botLink(engine, `use_${code}`);
@@ -95,7 +96,7 @@ async function hello(engine, user, watch) {
     message(
       [
         esc(t(lang, "botHello", { name: user.name })),
-        nowLine(lang, watch.spec, price),
+        price || !engine.blind ? nowLine(lang, watch.spec, price) : t(lang, "botBlind"),
         t(lang, "botHowTarget", { example: example(watch.spec, price) }),
         t(lang, "botAlso"),
       ].join("\n\n"),
@@ -104,15 +105,18 @@ async function hello(engine, user, watch) {
   );
 }
 
+/** Without rates of its own, this server needs someone's phone or browser. Says so if none is helping. */
+const helpWanted = (engine, lang, series) => (engine.blind && !(series.checkedAt > engine.now() - FRESH) ? [t(lang, "botBlind")] : []);
+
 /** The best rate and what to make of it, line by line. */
 function overview(engine, user, { spec }, series) {
   const { lang, zone } = user.profile;
-  const { price, rank, day, hours } = viewOf(spec, series, zone, engine.now());
-  const lines = [nowLine(lang, spec, price)];
+  const { price, rank, day, hours, checkedAt } = viewOf(spec, series, zone, engine.now());
+  const lines = checkedAt || !engine.blind ? [nowLine(lang, spec, price)] : [];
   if (rank) lines.push(rankText(lang, rank));
   if (day) lines.push(t(lang, "botDay", { hi: fmtRate(day.hi), lo: fmtRate(day.lo) }));
   if (hours.gains) lines.push(t(lang, "botBestTime", { time: partOfDay(lang, hours.best) }));
-  return lines;
+  return [...lines, ...helpWanted(engine, lang, series)];
 }
 
 async function showRates(engine, user) {
@@ -431,12 +435,12 @@ export function stats(engine) {
   const waitingFor = engine.db.all("SELECT id, name FROM users WHERE status = 'waiting' ORDER BY created LIMIT 20");
   const watches = engine.one("SELECT COUNT(*) AS n FROM watches WHERE paused = 0").n;
   const checked = engine.one("SELECT MAX(checked) AS at FROM series").at ?? 0;
-  return { people, watches, checked, waiting: waitingFor };
+  return { people, watches, checked, waiting: waitingFor, blind: engine.blind };
 }
 
 function statsText(engine, lang) {
-  const { people, watches, checked } = stats(engine);
-  return t(lang, "botStats", { users: people, watches, time: fmtSpan(lang, engine.now() - checked) });
+  const now = stats(engine);
+  return `${t(lang, "botStats", { users: now.people, watches: now.watches })} ${sightText(lang, now, engine.now())}`;
 }
 
 /** The owner lets someone in or keeps them out. */

@@ -1,5 +1,5 @@
 // The Settings screen.
-import { fmtSpan } from "../shared/alerts.js";
+import { fmtSpan, sightText } from "../shared/alerts.js";
 import { LANGS } from "../shared/words.js";
 import { button, card, choice, field, link, select, toggle } from "./controls.js";
 import { h, icon } from "./dom.js";
@@ -49,7 +49,7 @@ function share(app, cloud) {
 function people(app, owner) {
   return card(
     app.t("peopleTitle"),
-    h("p", {}, app.t("peopleCount", { people: owner.people, watches: owner.watches, time: fmtSpan(app.lang, Math.max(app.snap.now - owner.checked, 0)) })),
+    h("p", {}, app.t("peopleCount", { people: owner.people, watches: owner.watches }), " ", sightText(app.lang, owner, app.snap.now)),
     field(app.t("whoCanJoin"), choice(app.t("whoCanJoin"), [["open", app.t("joinOpen")], ["approve", app.t("joinApprove")]], owner.access, (access) => app.send("/owner/access", { access }), "wide")),
     owner.waiting.map(({ id, name }) =>
       h("div", { class: "row guest" }, h("b", {}, name), button(app.t("letIn"), () => app.send("/owner/guest", { id, allow: true }), { kind: "small primary" }), button(app.t("keepOut"), () => app.send("/owner/guest", { id, allow: false }), { kind: "small outline" })),
@@ -65,7 +65,7 @@ function device(app) {
     app.render(true);
   };
   const every = (choices) =>
-    !app.dayAndNight && field(app.t("every"), select(choices.map((n) => [n, n < 1 ? app.t("everyHalf") : fmtSpan(app.lang, n * 60e3)]), prefs.every, (every) => set({ every })));
+    (!app.dayAndNight || app.helped) && field(app.t("every"), select(choices.map((n) => [n, n < 1 ? app.t("everyHalf") : fmtSpan(app.lang, n * 60e3)]), prefs.every, (every) => set({ every })));
   const sound = field(app.t("sound"), select([...Object.keys(SOUNDS), "off"].map((s) => [s, app.t(`sound_${s}`)]), prefs.sound, (sound) => (set({ sound }), play(sound, prefs.volume))));
   if (app.host.kind === "android") {
     return card(

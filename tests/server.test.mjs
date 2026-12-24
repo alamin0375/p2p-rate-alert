@@ -23,7 +23,7 @@ test("on a computer without a web address, /app sends the link as text", async (
 });
 test("setup connects the bot once and cannot be taken over", async () => {
   const w = await world({ setUp: false });
-  assert.deepEqual(await w.api("/api/info"), { status: 200, ready: false, bot: null });
+  assert.deepEqual(await w.api("/api/info"), { status: 200, ready: false, bot: null, binance: "ok" });
   assert.equal((await w.api("/api/setup", { token: "nonsense" })).error, "badToken");
   assert.equal((await w.api("/api/setup", { token: TOKEN.replace("not", "now") })).error, "badToken");
   const done = await w.api("/api/setup", { token: TOKEN, fiat: "INR", zone: "Asia/Kolkata" });
@@ -602,4 +602,132 @@ test("notices only go to real push services", async () => {
     assert.equal(checkSubscription({ ...sub, endpoint }), null, endpoint);
   }
   assert.equal(checkSubscription({ ...sub, keys: { p256dh: "AA", auth: "AA" } }), null);
+});
+
+test("a server from version 2.1 moves everyone's alerts to verified merchants, once", async () => {
+  const w = await world({ rate: 133.5 });
+  await w.type(1, "/start");
+  await w.pass(5, 134.3);
+  await w.pass(1, 134.05);
+  // As version 2.1 left it.
+  const { db } = w.engine;
+  const old = w.watchOf(1);
+  const { unverified, ...rest } = old.spec;
+  const spec = { ...rest, merchantOnly: false };
+  db.all("UPDATE watches SET spec = ? WHERE id = ?", JSON.stringify(spec), old.id);
+  db.all("UPDATE series SET spec = ?, key = replace(key, 'true,90', 'false,90') WHERE id = ?", JSON.stringify(spec), old.series);
+  db.all("DELETE FROM config WHERE k = 'verified'");
+
+  w.start();
+  const now = w.watchOf(1);
+  assert.deepEqual([now.spec.unverified, "merchantOnly" in now.spec, now.series === old.series], [false, false, false]);
+  await w.pass(1, 133.95);
+  const { view } = (await w.api("/api/state", undefined, w.miniApp(1))).watches[0];
+  assert.deepEqual([view.price, view.day.hi], [133.95, 134.2]);
+
+  await w.api("/api/watch", { id: now.id, spec: { ...now.spec, unverified: true } }, w.miniApp(1));
+  w.start();
+  assert.equal(w.watchOf(1).spec.unverified, true, "a later choice stays");
+});
+
+/** A server that Binance refuses, with its owner and their alert. */
+async function refused() {
+  const w = await world({ rate: 133.5 });
+  w.refused = true;
+  await w.type(OWNER, `/start ${ownerCode(w)}`);
+  await w.type(OWNER, "134");
+  w.sent.length = 0;
+  return w;
+}
+
+test("a server that Binance refuses knocks rarely, and the owner's device looks at the rates for it", async () => {
+  const w = await refused();
+  w.binance = 0;
+  await w.pass(9);
+  assert.ok(w.binance <= 2, `${w.binance} requests in nine minutes`);
+  assert.match((await w.type(OWNER, "/rate"))[0], /^Binance doesn't answer this server\. Keep the phone app/, "and not that no offer fits, because nobody has looked yet");
+  const { rates, blind, status } = await w.help(OWNER, 133.9);
+  assert.deepEqual([blind, status, rates.length], [true, 200, 1]);
+  assert.deepEqual(Object.keys(rates[0].spec).sort(), ["amount", "asset", "blocked", "fiat", "minFinish", "minOrders", "payTypes", "side", "unit", "unverified"], "only what is needed to look");
+  const me = w.miniApp(OWNER);
+  let state = await w.api("/api/state", undefined, me);
+  assert.deepEqual([state.watches[0].view.price, state.watches[0].view.error, state.cloud.blind], [133.9, null, { what: "http 403", fed: w.now }]);
+
+  w.now += 60e3;
+  await w.help(OWNER, 134.02);
+  assert.match(w.sent.at(-1).text, /Target reached: 134.02 BDT/, "and the server tells them on Telegram");
+  await w.pass(4);
+  state = await w.api("/api/state", undefined, me);
+  assert.deepEqual([state.watches[0].view.price, state.watches[0].view.error], [134.02, null], "a few minutes without a look are no problem");
+  assert.match((await w.type(OWNER, "/stats"))[0], /doesn't answer this server \(HTTP 403\)\. Connected phones and browsers look at the rates for it, the last time 4\smin ago/);
+});
+
+test("nobody can feed rates to others, but the owner's device looks for everyone", async () => {
+  const w = await refused();
+  await w.type(2, "/start"); // the same filters as the owner
+  assert.deepEqual((await w.help(2, 150)).rates, []);
+  const { id, series } = w.watchOf(OWNER);
+  await w.api("/api/rates", { rates: [{ id: series, offers: [{ id: "x", trader: "Fake", merchant: true, price: 150, min: 1, max: 1e6, orders: 999, finish: 100, methods: [], methodIds: [] }] }] }, w.miniApp(2));
+  assert.equal(w.engine.series(series).offers, undefined, "a false rate goes nowhere");
+
+  // With filters of their own, they can look for themselves.
+  const theirs = w.watchOf(2);
+  await w.api("/api/watch", { id: theirs.id, spec: { ...theirs.spec, minOrders: 50 } }, w.miniApp(2));
+  assert.equal((await w.help(2, 133.8)).rates.length, 1);
+  assert.equal(w.engine.series(w.watchOf(2).series).offers[0].price, 133.8);
+  w.now += 60e3;
+  assert.equal((await w.help(OWNER, 133.9)).rates.length, 2, "the owner's own alert and that of the friend");
+  assert.equal(w.engine.series(w.watchOf(2).series).offers[0].price, 133.9);
+  assert.equal((await w.api("/api/wanted", undefined)).error, "signIn");
+});
+
+test("what a device sends is checked like everything else", async () => {
+  const w = await refused();
+  const { series } = w.watchOf(OWNER);
+  const good = { id: "1", trader: "Padma", merchant: true, price: 133.9, min: 1000, max: 90000, orders: 500, finish: 99, methods: ["bKash"], methodIds: ["bKash"] };
+  const send = (offers, more) => w.api("/api/rates", { rates: [{ id: series, offers, ...more }] }, w.miniApp(OWNER));
+  for (const odd of [undefined, 7, "x", [null], [{ ...good, price: "134" }], [{ ...good, price: -1 }], [{ ...good, id: { a: 1 } }]]) assert.equal((await send(odd)).status, 200);
+  assert.deepEqual(w.engine.series(series).offers, []);
+  await send([{ ...good, price: 135, merchant: false, id: "2" }, { ...good, trader: "P".repeat(500), extra: "<script>" }]);
+  const { offers, skipped } = w.engine.series(series);
+  assert.deepEqual([offers.length, offers[0].trader.length, "extra" in offers[0], skipped[0].why], [1, 60, false, "merchant"]);
+  assert.equal((await w.api("/api/rates", { rates: "x".repeat(200000) }, w.miniApp(OWNER))).error, "tooBig");
+});
+
+test("if no device helps for a while, it says so once, and later only quietly", async () => {
+  const w = await refused();
+  await w.help(OWNER, 133.5);
+  const [first, ...more] = await w.pass(25);
+  assert.match(first.text, /Rate alerts are paused.*Binance doesn't answer this server, so a phone app or a browser/s);
+  assert.equal(more.length, 0);
+  assert.match((await w.type(OWNER, "/rate"))[0], /Keep the phone app or a browser with the extension running/);
+  await w.help(OWNER, 133.5);
+  await w.pass(1);
+  assert.equal(w.feedOf(OWNER)[0].kind, "back");
+  assert.deepEqual(await w.pass(30), [], "the computer is off every evening, so no message each time");
+  assert.deepEqual([w.feedOf(OWNER)[0].kind, w.feedOf(OWNER)[0].loud], ["problem", false]);
+});
+
+test("when Binance lets the server in again, it looks for itself", async () => {
+  const w = await refused();
+  await w.help(OWNER, 133.5);
+  w.refused = false;
+  await w.pass(12, 133.7);
+  const { cloud, watches } = await w.api("/api/state", undefined, w.miniApp(OWNER));
+  assert.deepEqual([cloud.blind, watches[0].view.price], [null, 133.7]);
+  const { blind, rates } = await w.help(OWNER, 150);
+  assert.deepEqual([blind, rates], [false, []], "devices can rest");
+});
+
+test("payment methods come from the owner's device too, so the form works in Telegram", async () => {
+  const w = await refused();
+  const me = w.miniApp(OWNER);
+  assert.equal((await w.api("/api/methods?fiat=BDT", undefined, me)).error, "blind");
+  assert.deepEqual((await w.api("/api/wanted", undefined, me)).methods, ["BDT"]);
+  await w.type(2, "/start");
+  await w.api("/api/rates", { methods: { BDT: [{ id: "Fake", name: "Fake" }] } }, w.miniApp(2));
+  await w.api("/api/rates", { methods: { BDT: [{ id: "bKash", name: "bKash" }, { id: "no good", name: "x" }, 5] } }, me);
+  assert.deepEqual((await w.api("/api/methods?fiat=BDT", undefined, me)).list, [{ id: "bKash", name: "bKash" }]);
+  assert.deepEqual((await w.api("/api/wanted", undefined, me)).methods, []);
+  assert.equal((await w.api("/api/preview", { spec: w.watchOf(OWNER).spec }, me)).error, "blind");
 });

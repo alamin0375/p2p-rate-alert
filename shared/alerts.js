@@ -78,7 +78,7 @@ export function entryFrom(watch, events, { offer, day, loud, call = false, now }
     pair: { side, asset, fiat, amount, unit, name, when },
     events,
     day: day && { hi: day.hi, lo: day.lo },
-    offer: { id: offer.id, trader: offer.trader, methods: offer.methods.slice(0, 3), min: offer.min, max: offer.max },
+    offer: { id: offer.id, trader: offer.trader, methods: offer.methods.slice(0, 3), min: offer.min, max: offer.max, ...(!offer.merchant && { unverified: true }) },
   };
 }
 
@@ -136,7 +136,7 @@ function eventTitle(lang, entry, e) {
 
 /** { title, lines, offer } for one feed entry, in the reader's language and time zone. */
 export function describe(lang, zone, entry) {
-  if (entry.kind === "problem") return { title: t(lang, "alertProblem"), lines: [t(lang, "lineProblem")], offer: [] };
+  if (entry.kind === "problem") return { title: t(lang, "alertProblem"), lines: [t(lang, entry.blind ? "lineBlind" : "lineProblem")], offer: [] };
   if (entry.kind === "back") return { title: t(lang, "alertBack"), lines: [t(lang, "lineBack")], offer: [] };
   if (entry.kind === "test") {
     const kind = entry.call ? "Call" : entry.loud ? "" : "Quiet";
@@ -152,7 +152,8 @@ export function describe(lang, zone, entry) {
     offer: [
       `${offer.trader} · ${offer.methods.join(", ")}`,
       t(lang, "lineLimit", { min: fmtMoney(offer.min), max: fmtMoney(offer.max), fiat: pair.fiat }),
-    ],
+      offer.unverified && t(lang, "lineUnverified"),
+    ].filter(Boolean),
   };
 }
 
@@ -179,4 +180,11 @@ export function ruleTexts(lang, spec, price) {
   ];
   const rules = all.filter(([rule]) => rule.on).map(([rule, text]) => (rule.call ? t(lang, "ruleCall", { rule: text() }) : rule.loud ? text() : t(lang, "ruleQuiet", { rule: text() })));
   return spec.when === "ready" ? [...rules, t(lang, `ruleReady${way}`)] : rules;
+}
+
+/** What the owner should know about the way their server gets its rates. Without `blind` it sees them itself. */
+export function sightText(lang, { blind, checked }, now) {
+  if (!blind) return t(lang, "statsFine", { time: fmtSpan(lang, Math.max(now - checked, 0)) });
+  const what = blind.what.replace("http", "HTTP");
+  return blind.fed > now - 10 * 60e3 ? t(lang, "statsHelped", { what, time: fmtSpan(lang, now - blind.fed) }) : t(lang, "statsAlone", { what });
 }

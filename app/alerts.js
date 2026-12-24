@@ -54,6 +54,6 @@ function item(app, watch) {
 function about(app, spec) {
   const parts = [spec.payTypes.map((p) => p.name).join(", ") || app.t("anyPayment")];
   if (spec.amount) parts.push(amountText(spec));
-  if (spec.merchantOnly) parts.push(app.t("merchantsOnly"));
+  parts.push(app.t(spec.unverified ? "everyoneShort" : "verifiedShort"));
   return parts.join(" · ");
 }

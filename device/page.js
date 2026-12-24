@@ -42,7 +42,11 @@ export async function startPage({ store, send, prefs, ...place }) {
         const mine = OWN.some((key) => key in changes);
         if (mine) state = await store.get(OWN);
         if (changes.link?.newValue) app.toast(app.t("connDone"));
-        // "snap" is the server's own answer to this page, so it is no reason to ask again.
+        // What the server said last, or what this device just looked up for it. No reason to ask again.
+        if (changes.snap?.newValue && state.link && app) {
+          app.adopt(changes.snap.newValue);
+          app.render();
+        }
         if (!mine && !changes.me) return;
         clearTimeout(timer);
         timer = setTimeout(redraw, 150);
@@ -85,7 +89,7 @@ async function attempt(app, event, path, body) {
 function connected(app, { link: { bot } }) {
   return card(
     app.t("connTitle"),
-    h("p", {}, h("b", {}, app.t("connOn", { bot })), " ", app.t("connOnHint")),
+    h("p", {}, h("b", {}, app.t("connOn", { bot })), " ", app.t(app.helped ? "connHelped" : "connOnHint")),
     h("div", { class: "row" }, link(app.t("landStart"), `https://t.me/${bot}`, { kind: "btn primary" }), button(app.t("disconnect"), (e) => attempt(app, e, "/disconnect"), { kind: "outline" })),
   );
 }

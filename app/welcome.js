@@ -3,7 +3,7 @@ import { fmtRate } from "../shared/alerts.js";
 import { isStandard } from "../shared/core.js";
 import { Editor } from "./editor.js";
 import { button, card, number } from "./controls.js";
-import { h } from "./dom.js";
+import { h, icon } from "./dom.js";
 import { outlook } from "./outlook.js";
 
 /** True until the first questions are answered or skipped, or the alert was changed in any other way. */
@@ -38,6 +38,7 @@ class Welcome extends Editor {
       card(this.t("welcomePay"), this.pays),
       card(this.t("welcomeWhen"), this.runs),
       card(this.t("welcomeTarget"), goal, this.note.el, this.goalHint),
+      h("p", { class: "who-counts" }, icon("shield"), h("span", {}, this.t("onlyVerified"), " ", this.t("changeLater"))),
       this.preview,
       h("div", { class: "actions" }, h("button", { class: "btn primary", type: "submit" }, this.t("welcomeGo")), button(this.t("welcomeSkip"), () => this.finish(), { kind: "outline" })),
     ];

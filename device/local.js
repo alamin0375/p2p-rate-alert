@@ -1,7 +1,7 @@
 // Runs the alerts on this device, for people without a server. Answers the same
 // requests as the server does (server/api.js), so the screens work with either.
 import {
-  DEFAULT_SPEC, HOUR, MAX_WATCHES, REST, carryState, cleanProfile, cleanSpec, pastOf, readySpec, sameMarket, seriesKey, viewOf,
+  DEFAULT_SPEC, HOUR, MAX_WATCHES, REST, asBefore, carryState, cleanProfile, cleanSpec, pastOf, readySpec, sameMarket, seriesKey, viewOf,
 } from "../shared/core.js";
 import { Market, MarketError } from "../shared/market.js";
 import { applyOffers, outage } from "../shared/step.js";
@@ -27,7 +27,13 @@ export class Local {
     const run = this.queue.then(async () => {
       if (!this.me) {
         this.me = (await this.store.get("me")).me ?? this.firstTime();
-        for (const watch of this.me.watches) watch.spec = cleanSpec(watch.spec); // an older version may not have known everything
+        for (const watch of this.me.watches) {
+          // An older version may not have known everything, or counted other offers.
+          const saved = watch.spec;
+          const before = (watch.spec = asBefore(saved));
+          await this.setSpec(watch, cleanSpec(saved));
+          watch.state = carryState(before, watch.spec, watch.state);
+        }
         this.me.profile = cleanProfile({ zone: this.start.zone }, this.me.profile); // times follow this device's clock
       }
       return job(this.me);

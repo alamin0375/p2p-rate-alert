@@ -1,8 +1,8 @@
 // The web side of the server: what the app and the extension talk to.
 // Every request is checked here; the screens are never trusted to do it.
 import { SpecError, viewOf } from "../shared/core.js";
-import { Market, MarketError } from "../shared/market.js";
-import { ApiError } from "./engine.js";
+import { MarketError } from "../shared/market.js";
+import { ApiError, FRESH } from "./engine.js";
 import { botLink, decide, newSession, onUpdate, saveCode, setUpBot, shareLink, stats, useCode } from "./bot.js";
 import { same, sha256 } from "./crypto.js";
 import { checkSubscription } from "./push.js";
@@ -15,10 +15,10 @@ const DEVICES = 3;
 
 const json = (data, status = 200) => Response.json(data, { status, headers: { ...CORS, "cache-control": "no-store" } });
 
-async function readBody(request) {
-  if (Number(request.headers.get("content-length")) > 20000) throw new ApiError(413, "tooBig");
+async function readBody(request, limit = 20000) {
+  if (Number(request.headers.get("content-length")) > limit) throw new ApiError(413, "tooBig");
   const text = await request.text();
-  if (text.length > 20000) throw new ApiError(413, "tooBig");
+  if (text.length > limit) throw new ApiError(413, "tooBig");
   try {
     return text ? JSON.parse(text) : {};
   } catch {
@@ -50,6 +50,12 @@ async function whoIs(engine, request) {
 async function snapshot(engine, user) {
   const now = engine.now();
   const owner = engine.isOwner(user.id);
+  const { blind } = engine;
+  const view = (w) => {
+    const seen = viewOf(w.spec, engine.series(w.series), user.profile.zone, now, FRESH);
+    if (blind && !(seen.checkedAt > now - FRESH)) seen.error ??= blind.what; // nobody has looked for a while
+    return seen;
+  };
   return {
     now,
     me: { name: user.name, ...user.profile, owner },
@@ -59,7 +65,7 @@ async function snapshot(engine, user) {
       paused: w.paused,
       waiting: w.waiting,
       snooze: w.snooze > now ? w.snooze : 0,
-      view: viewOf(w.spec, engine.series(w.series), user.profile.zone, now),
+      view: view(w),
     })),
     feed: JSON.parse(user.feed),
     seen: user.seen,
@@ -69,6 +75,7 @@ async function snapshot(engine, user) {
       url: engine.bot.url,
       calls: user.calls,
       username: user.username,
+      blind: blind && { what: blind.what, fed: blind.fed },
       pushKey: (await engine.pushKeys()).publicKey,
       devices: engine.one("SELECT COUNT(*) AS n FROM push WHERE user = ?", user.id).n,
       browsers: engine.one("SELECT COUNT(*) AS n FROM sessions WHERE user = ?", user.id).n,
@@ -95,7 +102,7 @@ async function setUp(engine, request, { token, fiat, zone }) {
 
 /** Requests that work without being signed in. */
 const OPEN = {
-  "GET /api/info": (engine) => ({ ready: Boolean(engine.bot), bot: engine.bot?.name ?? null }),
+  "GET /api/info": (engine) => ({ ready: Boolean(engine.bot), bot: engine.bot?.name ?? null, binance: engine.blind?.what ?? "ok" }),
   "POST /api/setup": async (engine, { request }) => setUp(engine, request, await readBody(request)),
   "GET /api/link": (engine, { url }) => {
     const token = useCode(engine, "link", url.searchParams.get("code") ?? "");
@@ -115,10 +122,17 @@ const MINE = {
     if (engine.allow(`check ${user.id}`, 6)) await engine.refreshAll(engine.watches(user.id).filter((w) => !w.paused));
     return snapshot(engine, user);
   },
+  /** For a server that Binance refuses: what this person's device can look up, and what it found. */
+  "GET /api/wanted": (engine, { user, url }) => ({ blind: Boolean(engine.blind), ...engine.wanted(user.id, url.searchParams.has("now")) }),
+  "POST /api/rates": async (engine, { user, body }) => {
+    if (!engine.allow(`rates ${user.id}`, 12)) throw new ApiError(429, "slowDown");
+    engine.takeRates(user.id, body);
+    await engine.flush();
+  },
   "GET /api/methods": async (engine, { url }) => {
     const fiat = url.searchParams.get("fiat") ?? "";
     if (!/^[A-Z]{3}$/.test(fiat)) throw new ApiError(400, "badRequest");
-    return new Market({ fetch: engine.fetch }).methods(fiat);
+    return engine.methods(fiat);
   },
   "POST /api/preview": async (engine, { user, body }) => {
     if (!engine.allow(`preview ${user.id}`, 20)) throw new ApiError(429, "slowDown");
@@ -225,7 +239,7 @@ export async function onRequest(engine, request) {
     if (!handler) throw new ApiError(404, "notFound");
     const user = await whoIs(engine, request);
     if (OWNER[route] && !engine.isOwner(user.id)) throw new ApiError(403, "ownerOnly");
-    const body = request.method === "POST" ? await readBody(request) : null;
+    const body = request.method === "POST" ? await readBody(request, route === "POST /api/rates" ? 120000 : undefined) : null;
     return json((await handler(engine, { user, body, url, request })) ?? { ok: true });
   } catch (e) {
     if (route === "POST /telegram") {

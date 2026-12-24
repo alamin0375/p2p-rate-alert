@@ -25,6 +25,8 @@ It keeps looking at the public offers on Binance P2P and tells you when:
 
 **Is your rate realistic?** Type the rate you want, and a note below tells you: "Realistic. It got there on 5 of the last 7 days", or "Not quite possible right now". It counts only offers that fit your filters.
 
+**Only verified merchants count**, the traders Binance has checked. You can include others too, after a warning about the risk.
+
 It starts with selling USDT for BDT. It also works for buying, for nine other coins, and for other currencies. The app speaks English and Bangla.
 
 > [!NOTE]
@@ -37,7 +39,7 @@ It starts with selling USDT for BDT. It also works for buying, for nine other co
 | To join a bot that someone already runs | Only their link. Open it in Telegram and press **Start**. | 10 seconds |
 | Alerts on your Android phone | [The Android app](#install-the-android-app) | 3 minutes |
 | Alerts on your computer while the browser is open | [The Chrome extension](#install-the-chrome-extension) | 3 minutes |
-| Alerts that come even when all your devices are off or offline, for you and your friends | [Your own free Telegram bot](#alerts-day-and-night) | 10 minutes, once |
+| Alerts on Telegram, for you and your friends, also while your computer is off | [Your own free Telegram bot](#alerts-day-and-night) | 10 minutes, once |
 
 You can combine them. Once connected to the bot, the app and the extension share the same alerts. On an iPhone, use the bot.
 
@@ -93,6 +95,9 @@ For this you run your own small bot. It lives on Cloudflare, a company that runs
 
 That's it. Send your bot a number, like `134`, and it tells you when the rate gets there.
 
+> [!IMPORTANT]
+> **Binance doesn't answer every server.** Some places on Cloudflare are refused, and nobody can tell beforehand. Send `/stats` to your bot to find out. If it says that Binance doesn't answer, [connect your phone app or your browser](#connect-the-app-or-the-extension) and keep one of them running: it looks at the rates, and the bot sends the alerts as usual, to your friends too. A phone is best, because it is nearly always on. The bot also keeps trying by itself.
+
 <img src="docs/images/phone.png" alt="Three phone screens: an alert waiting for the next payment, the question which rate you want, and the list of updates">
 
 **Only when you have something to sell.** Send `/paid 500` when you got 500 USDT, and `/sold` when they are sold. In between, the bot is silent.
@@ -101,7 +106,9 @@ That's it. Send your bot a number, like `134`, and it tells you when the rate ge
 
 **Give it to others.** Open the app in your bot, go to **Settings** and copy the link under **Give it to others**. Everyone who opens it gets their own private alerts. If you want to decide who can join, choose **I approve each person** just below.
 
-**Connect the app or the extension.** Open its **Settings**, type in your address that ends in `.workers.dev` and press **Connect**. In Telegram, press **Start**, then **Yes, connect it**. Now you see the same alerts everywhere.
+### Connect the app or the extension
+
+Open its **Settings**, type in your address that ends in `.workers.dev` and press **Connect**. In Telegram, press **Start**, then **Yes, connect it**. Now you see the same alerts everywhere.
 
 <details>
 <summary><b>Run it on your own computer or server instead</b></summary>
@@ -140,8 +147,9 @@ If you use a bot that belongs to someone else, that person runs the server. They
 | Android: alerts come late or stop | In the phone's settings, allow the app to work in the background, and allow *Autostart* if your phone has it. |
 | Chrome: the extension is off or gone | Turn on **Developer mode** in `chrome://extensions`. If you moved or deleted the folder, load it again. |
 | Chrome: no pop-ups | Allow notifications for your browser in the settings of your computer. Then try **Settings → Send an important alert**. |
+| "Binance doesn't answer this server" | Connect your phone app or your browser to the bot and keep it running, see [above](#alerts-day-and-night). |
 | No alerts at all | Is the alert waiting for your next payment? Then tap **I got paid**. |
-| Binance shows a higher rate than the app | Look under **Better-looking offers that don't count, and why** on the Rates screen. Often it is a trader with almost no orders, or an offer that doesn't fit your amount. |
+| Binance shows a higher rate than the app | Probably it is from a trader who isn't verified. Then look under **Better-looking offers that don't count, and why** on the Rates screen: often it is an offer that doesn't fit your amount. |
 | Too many or too few alerts | See [good settings to start with](docs/guide.md#good-settings-to-start-with). |
 | "This server already belongs to another bot" | Someone else connected a bot first, or you used a different one before. Delete the Worker in Cloudflare and deploy it again. |
 

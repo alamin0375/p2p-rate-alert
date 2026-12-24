@@ -1,5 +1,16 @@
 # What's new
 
+## 2.2.0
+
+**Only verified merchants**
+- The rate, the highs and all alerts now follow verified merchants, the traders Binance has checked. Your existing alerts switch over by themselves and keep their charts.
+- To count other traders too, choose **Include others** right above the list of offers. A warning comes first, and from then on their offers are marked, in the app and in every alert.
+- The link **All offers on Binance** opens with your payment method.
+
+**When Binance doesn't answer your bot's server**
+- Some servers are refused by Binance. Then your phone app or your browser looks at the rates, and the bot sends the alerts as usual, to your friends too. Keep one of them connected and running.
+- `/stats` and the Settings say how the bot gets its rates. As soon as Binance answers the server, it goes on alone.
+
 ## 2.1.0
 
 **An Android app**

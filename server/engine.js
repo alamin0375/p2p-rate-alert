@@ -2,9 +2,9 @@
 // minute and delivers what the rules find. Runs on Cloudflare (worker.js) or on
 // any computer that stays on (node.js); both hand it a small SQLite database.
 import {
-  DEFAULT_PROFILE, DEFAULT_SPEC, HOUR, MAX_WATCHES, REST, carryState, cleanProfile, cleanSpec, heldUntil, pastOf, readySpec, sameMarket, seriesKey,
+  DEFAULT_PROFILE, DEFAULT_SPEC, HOUR, MAX_WATCHES, REST, asBefore, carryState, cleanProfile, cleanSpec, filtersOf, heldUntil, pastOf, readySpec, sameMarket, seriesKey,
 } from "../shared/core.js";
-import { Market } from "../shared/market.js";
+import { Market, readMethods, readOffers } from "../shared/market.js";
 import { applyOffers, outage } from "../shared/step.js";
 import { describe } from "../shared/alerts.js";
 import { alertMessage, digestMessage, message } from "../shared/messages.js";
@@ -23,6 +23,14 @@ const RATE_REQUESTS = 34;
 const MESSAGES = 14;
 const SAVES_PER_DAY = 85000;
 const SAVES_PER_WATCH = 40; // what the messages of one alert cost on a busy day
+
+// Binance does not answer every server. One that is refused only asks again now and then, and until then the
+// phones and browsers of its people look at the rates for it: as ordinary visitors, they are welcome there.
+const KNOCK = 10 * 60e3;
+const refusal = (error) => /^(http (401|403|451)|unreadable)$/.test(error);
+const TROUBLE = 3 * 60e3; // after any other problem of this length they try to help too
+export const FRESH = 6 * 60e3; // rates younger than this are good enough, whoever looked them up
+const LOOKS = 12; // that many at a time
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS config (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;
@@ -64,7 +72,7 @@ export class ApiError extends Error {
 
 /** An alert saved by an older version may not know everything yet. */
 const readSpec = (text) => {
-  const spec = JSON.parse(text);
+  const spec = asBefore(JSON.parse(text));
   spec.when ??= DEFAULT_SPEC.when;
   return spec;
 };
@@ -91,6 +99,17 @@ export class Engine {
     db.exec(SCHEMA);
     for (const [table, column, type] of ADDED) {
       if (!db.all(`PRAGMA table_info(${table})`).some((x) => x.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    }
+    if (!this.config("verified")) {
+      // Until version 2.1, offers from everyone counted. Saving each alert again makes it follow verified merchants only.
+      for (const { id, user, spec } of db.all("SELECT id, user, spec FROM watches")) {
+        try {
+          this.saveWatch(user, { id, spec: JSON.parse(spec) });
+        } catch (e) {
+          log.error("alert not converted:", id, e.message); // one odd alert must not stop everyone's server
+        }
+      }
+      this.setConfig("verified", true);
     }
   }
 
@@ -293,6 +312,7 @@ export class Engine {
   }
 
   async refreshAll(watches, budget = 20) {
+    if (this.tooEarly) return;
     const ids = [...new Set(watches.map((w) => w.series))];
     const old = ids.map((id) => this.one("SELECT id, spec, checked FROM series WHERE id = ?", id)).filter((row) => row.checked < this.now() - 1.5 * TICK);
     if (old.length) await this.check(old, budget);
@@ -306,7 +326,16 @@ export class Engine {
       const { offers, skipped, error } = JSON.parse(known.data);
       if (!error && offers) return { side: clean.side, offers, skipped };
     }
+    if (this.blind) throw new ApiError(502, "blind");
     return new Market({ fetch: this.fetch, budget: 5 }).offers(clean);
+  }
+
+  /** Payment methods for a currency. */
+  async methods(fiat) {
+    const { list } = this.config(`methods ${fiat}`) ?? {};
+    if (this.blind && list) return list;
+    if (this.tooEarly) throw new ApiError(502, "blind");
+    return new Market({ fetch: this.fetch }).methods(fiat);
   }
 
   async check(rows, budget) {
@@ -327,7 +356,82 @@ export class Engine {
     };
     await Promise.all(Array.from({ length: 5 }, worker));
     this.apply(results.filter((r) => r.error !== "budget"), started);
+    this.noteSight(results);
     return results;
+  }
+
+  // -------------------------------------------------------------- When Binance refuses this server
+
+  /**
+   * Set while this server cannot see any rates itself: { since, what, refused, tried, fed }, with what came
+   * back at the last try, and when the last rates came from someone's device.
+   */
+  get blind() {
+    return this.config("blind") ?? null;
+  }
+
+  /** Was it refused a moment ago? Then it does not ask again yet. */
+  get tooEarly() {
+    const { blind } = this;
+    return Boolean(blind?.refused) && blind.tried > this.now() - KNOCK;
+  }
+
+  noteSight(results) {
+    const { blind } = this;
+    const now = this.now();
+    const answers = results.filter((r) => r.error !== "budget");
+    if (!answers.length) return;
+    if (answers.some((r) => r.found)) return blind ? this.setConfig("blind", null) : undefined;
+    const what = answers[0].error;
+    const refused = refusal(what);
+    if (blind || refused || this.config("down")?.since < now - TROUBLE) this.setConfig("blind", { since: now, fed: 0, ...blind, what, refused, tried: now });
+  }
+
+  /** Nobody can change what others see, except the owner, who runs the server anyway. */
+  mayTell(userId, series) {
+    return this.isOwner(userId) || !this.one("SELECT 1 FROM watches WHERE series = ? AND user <> ? LIMIT 1", series, userId);
+  }
+
+  /** What this person's phone or browser should look up now: for their own alerts, the owner's for everyone. */
+  wanted(userId, asked = false) {
+    if (!this.blind) return { rates: [], methods: [] };
+    const now = this.now();
+    const all = this.isOwner(userId);
+    const pauses = new Map();
+    for (const { series, user, waiting } of this.active.values()) {
+      if (user !== userId && !all) continue;
+      const pause = asked && user === userId ? 10e3 : waiting ? REST - 10e3 : TICK - 15e3;
+      pauses.set(series, Math.min(pause, pauses.get(series) ?? pause));
+    }
+    const rows = [...pauses].map(([id, pause]) => ({ pause, ...this.one("SELECT id, spec, checked FROM series WHERE id = ?", id) }));
+    const rates = rows
+      .filter((row) => row.checked <= now - row.pause && this.mayTell(userId, row.id))
+      .sort((a, b) => a.checked - b.checked)
+      .slice(0, LOOKS)
+      .map(({ id, spec }) => ({ id, spec: filtersOf(readSpec(spec)) }));
+    const fiats = all ? [...new Set([...this.active.values()].map((w) => w.spec.fiat))] : [];
+    return { rates, methods: fiats.filter((fiat) => !(this.config(`methods ${fiat}`)?.at > now - 7 * 24 * HOUR)).slice(0, 3) };
+  }
+
+  /** Takes what somebody's phone or browser looked up. */
+  takeRates(userId, { rates, methods }) {
+    const { blind } = this;
+    if (!blind) return;
+    const now = this.now();
+    const results = [];
+    for (const { id, offers, skipped } of (Array.isArray(rates) ? rates : []).slice(0, LOOKS)) {
+      const row = this.one("SELECT id, spec, checked FROM series WHERE id = ?", Number(id));
+      if (row && this.mayTell(userId, row.id)) results.push({ row, found: readOffers(readSpec(row.spec), offers ?? [], skipped ?? []) });
+    }
+    if (results.length) {
+      this.apply(results, now);
+      this.setConfig("blind", { ...blind, fed: now });
+    }
+    if (!this.isOwner(userId) || typeof methods !== "object") return;
+    for (const [fiat, found] of Object.entries(methods ?? {}).slice(0, 3)) {
+      const list = readMethods(found);
+      if (/^[A-Z]{3}$/.test(fiat) && list.length) this.setConfig(`methods ${fiat}`, { at: now, list });
+    }
   }
 
   /**
@@ -340,7 +444,8 @@ export class Engine {
     for (const { row, found, error } of results) {
       const before = this.series(row.id);
       const step = found ? applyOffers(before, found, followers.get(row.id) ?? [], now) : { series: { ...before, error }, results: [] };
-      this.db.all("UPDATE series SET data = ?, checked = ? WHERE id = ?", JSON.stringify(step.series), started, row.id);
+      // Being refused is no look at the rate, so a device does not have to wait for the next one.
+      this.db.all("UPDATE series SET data = ?, checked = ? WHERE id = ?", JSON.stringify(step.series), refusal(error) ? row.checked : started, row.id);
       for (const { watch, state, entries } of step.results) {
         const text = JSON.stringify(state);
         if (text !== JSON.stringify(watch.state)) this.db.all("UPDATE watches SET state = ? WHERE id = ?", text, watch.id);
@@ -352,14 +457,18 @@ export class Engine {
 
   /** Tells people once if Binance has been unreachable for a while, and again when it is back. */
   watchBinance(results) {
+    const { blind } = this;
     const tried = results.filter((r) => r.error !== "budget");
-    if (!tried.length) return;
+    if (!tried.length && !blind) return;
     const before = this.config("down") ?? null;
-    const { down, tell } = outage(before, tried.every((r) => r.error), this.now());
+    const { down, tell } = outage(before, blind ? !(blind.fed > this.now() - FRESH) : tried.every((r) => r.error), this.now());
     if (before || down) this.setConfig("down", down);
     if (!tell) return;
+    // Someone who switches their computer off every evening knows after the first time.
+    const loud = tell === "problem" && !(blind?.refused && this.config("blindTold"));
+    if (blind?.refused && loud) this.setConfig("blindTold", true);
     for (const user of new Set([...this.active.values()].filter((w) => !w.waiting).map((w) => w.user))) {
-      this.notify(user, { t: this.now(), kind: tell, loud: tell === "problem" });
+      this.notify(user, { t: this.now(), kind: tell, loud, ...(blind?.refused && { blind: true }) });
     }
   }
 
@@ -374,10 +483,13 @@ export class Engine {
       if (rows.length) {
         const saves = Math.max(SAVES_PER_DAY - SAVES_PER_WATCH * this.active.size, SAVES_PER_DAY / 4);
         const pause = Math.max(TICK, ((rows.length + 2) * 24 * HOUR) / saves);
-        const due = rows.filter((r) => r.checked <= start - (wanted.get(r.id) ? pause : Math.max(pause, REST)) + 5000);
+        const { blind } = this;
+        const one = this.tooEarly ? [] : rows.slice(0, 1);
+        const due = blind ? one : rows.filter((r) => r.checked <= start - (wanted.get(r.id) ? pause : Math.max(pause, REST)) + 5000);
         const results = await this.check(due, RATE_REQUESTS);
         this.watchBinance(results);
-        next = results.some((r) => r.error === "budget") ? start : start + pause;
+        const goOn = results.some((r) => r.error === "budget") || (blind && !this.blind);
+        next = goOn ? start : start + pause;
       }
       next = Math.min(next, await this.flush());
       this.tidy(start);

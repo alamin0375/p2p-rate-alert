@@ -193,6 +193,45 @@ test("the same through a server, also if that is still version 2.0", async (t) =
   }
 });
 
+test("for a server that Binance refuses, a phone looks at the rates and passes them on", async (t) => {
+  const asked = [];
+  const spec = { ...cleanSpec(DEFAULT_SPEC), name: "Mine" };
+  const { name, when, rules, ...filters } = spec;
+  const server = { blind: { what: "http 403", fed: 0 }, rates: [] };
+  const snap = () => ({
+    now: Date.now(), feed: [], seen: 0, me: { lang: "en" }, cloud: { blind: server.blind },
+    watches: [{ id: 3, spec, paused: false, waiting: false, view: { price: null, offers: [], skipped: [], checkedAt: null, error: "http 403", day: { hi: 133.6, lo: 133.4 } } }],
+  });
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const path = new URL(url).pathname.slice(4);
+    asked.push(path);
+    if (path === "/wanted") return Response.json({ blind: Boolean(server.blind), rates: server.blind ? [{ id: 9, spec: filters }] : [], methods: [] });
+    if (path === "/rates") server.rates.push(...JSON.parse(init.body).rates);
+    return Response.json(path === "/rates" ? { ok: true } : snap());
+  });
+  const store = memory({ link: { url: "https://rates.example", token: "x" } });
+  const every = [];
+  let binance = 133.9;
+  const look = async () => {
+    if (!binance) throw new TypeError("offline");
+    return Response.json({ code: "000000", data: [offer(binance)] });
+  };
+  const place = { store, start: { lang: "en", zone: "Asia/Dhaka", fiat: "BDT" }, showRate: () => {}, notify: () => {}, fetch: look, every: (n) => every.push(n), prefs: { every: 2 }, linkedEvery: () => 10 };
+  const keeper = new Keeper(place);
+  const check = async () => ((asked.length = 0), [await keeper.check(false), asked.join(" ")]);
+
+  assert.deepEqual(await check(), [true, "/state /wanted /rates /state"], "finds out that it has to help, and does");
+  assert.deepEqual([server.rates[0].id, server.rates[0].offers[0].price, every.at(-1)], [9, 133.9, 2], "every 2 minutes from now on, not every 10");
+  binance = 134.1;
+  assert.deepEqual(await check(), [true, "/wanted /rates"], "later it does not load everything each time");
+  assert.deepEqual([store.data.snap.watches[0].view.price, store.data.snap.watches[0].view.error, store.data.snap.watches[0].view.day.hi], [134.1, null, 134.1], "but shows what it found");
+  binance = null;
+  assert.deepEqual(await check(), [false, "/wanted"], "offline: says so, and passes nothing on");
+  server.blind = null;
+  assert.deepEqual(await check(), [true, "/wanted /state"], "no longer needed");
+  assert.deepEqual([store.data.snap.cloud.blind, every.at(-1)], [null, 10]);
+});
+
 test("another amount after a payment keeps the highs, moved to the rate for that amount", async () => {
   const b = browser({ rate: 134 });
   await b.pass(3);
@@ -290,7 +329,7 @@ test("updating from version 1 keeps the filters, rules, Telegram and history", a
   assert.deepEqual(moved.prefs, { sticky: false, every: 2 });
   assert.deepEqual(moved.telegram, V1.settings.telegram);
   const { spec } = moved.me.watches[0];
-  assert.deepEqual([spec.payTypes[0].id, spec.amount, spec.unit, spec.merchantOnly, spec.minFinish, spec.minOrders], ["bKash", 20000, "fiat", true, 95, 100]);
+  assert.deepEqual([spec.payTypes[0].id, spec.amount, spec.unit, spec.unverified, spec.minFinish, spec.minOrders], ["bKash", 20000, "fiat", false, 95, 100]);
   assert.deepEqual([spec.rules.peak.hours, spec.rules.peak.step, spec.rules.target.on, spec.rules.target.rate], [168, 0.2, true, 134.5]);
 
   const b = browser({ data: structuredClone(moved), rate: 134.1 });
@@ -319,6 +358,37 @@ test("alerts from version 2.0 know the new options after an update", async () =>
   const [watch] = (await b.local.api("GET", "/state")).watches;
   assert.deepEqual([watch.spec.when, watch.waiting, watch.spec.rules.target.call], ["always", false, false]);
   assert.deepEqual(await b.pass(1, 134.2), ["peak! 134.2"], "and go on without a break");
+});
+
+test("alerts from version 2.1 follow verified merchants after an update, and keep their history", async () => {
+  const b = browser({ rate: 133.5 });
+  await b.pass(3);
+  await b.pass(3, 134.3);
+  await b.pass(1, 134.05);
+  // Version 2.1 saved it like this, under another key.
+  const { me } = b.store.data;
+  const { unverified, ...old } = me.watches[0].spec;
+  assert.equal(unverified, false);
+  const [key] = Object.keys(b.store.data).filter((k) => k.startsWith("rates "));
+  me.watches[0].spec = { ...old, merchantOnly: false };
+  b.store.data[key.replace("true,90", "false,90")] = b.store.data[key];
+  delete b.store.data[key];
+  b.restart();
+  b.rate = 133.95; // the best verified merchant
+  await b.pass(1);
+  const [{ spec, view }] = (await b.local.api("GET", "/state")).watches;
+  assert.deepEqual([spec.unverified, "merchantOnly" in spec, view.price], [false, false, 133.95]);
+  assert.deepEqual([view.day.hi, view.day.lo], [134.2, 133.4], "moved to the level of verified merchants, like after any change of the filters");
+
+  // Whoever chose merchants only before has nothing to move.
+  const c = browser({ rate: 133.5 });
+  await c.pass(2);
+  const mine = c.store.data.me.watches[0];
+  delete mine.spec.unverified;
+  mine.spec.merchantOnly = true;
+  c.restart();
+  await c.pass(1);
+  assert.equal(Object.keys(c.store.data).filter((k) => k.startsWith("rates ")).length, 1);
 });
 
 test("server addresses are read the way people paste them", () => {

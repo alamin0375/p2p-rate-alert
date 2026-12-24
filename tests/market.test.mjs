@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_SPEC, cleanSpec } from "../shared/core.js";
-import { Market } from "../shared/market.js";
+import { Market, marketUrl } from "../shared/market.js";
 import { describe, entryFrom, fmtSpan, worth } from "../shared/alerts.js";
 import { WORDS } from "../shared/words.js";
 
 const spec = (extra = {}) => cleanSpec({ ...DEFAULT_SPEC, minFinish: 0, minOrders: 0, ...extra });
 let id = 0;
-const item = (price, { orders = 100, finish = 0.98, min = 1000, max = 50000, pay = ["bKash"], type = "user", name = `t${id}` } = {}) => ({
+const item = (price, { orders = 100, finish = 0.98, min = 1000, max = 50000, pay = ["bKash"], type = "merchant", name = `t${id}` } = {}) => ({
   adv: {
     advNo: String(++id), price: String(price), minSingleTransAmount: String(min), maxSingleTransAmount: "900000",
     dynamicMaxSingleTransAmount: String(max), tradeMethods: pay.map((x) => ({ identifier: x, tradeMethodName: x })),
@@ -75,10 +75,28 @@ test("offers too small to matter do not count, unless the amount is small too", 
   assert.deepEqual(await why({ amount: 3 }), [135, undefined]);
   assert.deepEqual(await why({ asset: "BTC" }), [135, undefined], "only for coins worth a dollar, where the size is known");
 });
+test("only verified merchants count, until someone includes the others", async () => {
+  // Seen live: 134.05 from a trader who is not verified, 133.98 from the best verified merchant.
+  const everyone = [item(134.05, { type: "user", name: "Someone" }), item(133.98)];
+  const verified = binance([everyone.slice(1)]);
+  assert.deepEqual(prices(await new Market(verified).offers(spec())), [133.98]);
+  assert.equal(verified.calls[0].body.publisherType, "merchant", "Binance itself is asked for merchants only");
+  const all = binance([everyone]);
+  assert.deepEqual(prices(await new Market(all).offers(spec({ unverified: true }))), [134.05, 133.98]);
+  assert.equal(all.calls[0].body.publisherType, null);
+  const r = await new Market(binance([everyone])).offers(spec());
+  assert.deepEqual([prices(r), r.skipped.map((s) => s.why)], [[133.98], ["merchant"]], "also if Binance sends others along");
+});
+test("the link to Binance opens the same market", () => {
+  const pay = (...ids) => ids.map((id) => ({ id, name: id }));
+  assert.equal(marketUrl(spec({ payTypes: pay("bKash") })), "https://p2p.binance.com/en/trade/sell/USDT?fiat=BDT&payment=bKash");
+  assert.equal(marketUrl(spec({ payTypes: pay("bKash", "Nagad") })), "https://p2p.binance.com/en/trade/sell/USDT?fiat=BDT&payment=all-payments");
+  assert.equal(marketUrl(spec({ side: "BUY", payTypes: pay("bKash") })), "https://p2p.binance.com/en/trade/bKash/USDT?fiat=BDT");
+});
 test("filters go to Binance and cookies do not", async (t) => {
   const b = binance([[item(133, { type: "merchant" })]]);
   t.mock.method(globalThis, "fetch", b.fetch);
-  await new Market().offers(spec({ side: "BUY", merchantOnly: true, payTypes: [{ id: "Nagad" }, { id: "bKash" }] }));
+  await new Market().offers(spec({ side: "BUY", payTypes: [{ id: "Nagad" }, { id: "bKash" }] }));
   const { body, credentials } = b.calls[0];
   assert.deepEqual([body.tradeType, body.publisherType, body.payTypes, credentials], ["BUY", "merchant", ["Nagad", "bKash"], "omit"]);
 });
@@ -110,7 +128,7 @@ test("both languages have the same texts with the same blanks", () => {
 test("alerts read well", () => {
   const now = Date.UTC(2026, 11, 23, 8, 10);
   const watch = { id: 1, spec: spec({ amount: 500 }) };
-  const offer = { id: "7", price: 133.97, trader: "Khan & <Co>", methods: ["bKash", "Nagad"], min: 5000, max: 50000 };
+  const offer = { id: "7", price: 133.97, trader: "Khan & <Co>", merchant: true, methods: ["bKash", "Nagad"], min: 5000, max: 50000 };
   const day = { hi: 134.2, lo: 133.1 };
   const say = (lang, events, extra = {}) =>
     describe(lang, "Asia/Dhaka", entryFrom({ ...watch, ...extra }, events, { offer, day, loud: true, now }));
@@ -119,6 +137,8 @@ test("alerts read well", () => {
     lines: ["Only 0.03 below your target of 134.00.", "500 USDT = 66,985 BDT"],
     offer: ["Khan & <Co> · bKash, Nagad", "Limit 5,000–50,000 BDT"],
   });
+  const risky = describe("en", "Asia/Dhaka", entryFrom(watch, [{ kind: "near", target: 134, gap: 0.03 }], { offer: { ...offer, merchant: false }, day, loud: true, now }));
+  assert.equal(risky.offer.at(-1), "⚠️ Not a verified merchant. Check them before you trade.");
   assert.equal(say("en", [{ kind: "drop", from: 134.2, fromAt: now - 40 * 60e3 }]).lines[0], "Down 0.23 from 134.20 at 1:30 PM.");
   assert.equal(say("en", [{ kind: "flat", ms: 3 * 3600e3, band: 0.4 }]).lines[0], "It stayed within 0.40 BDT for 3\u00a0h. The 24-hour high is 134.20.");
   assert.equal(say("en", [{ kind: "peak", hours: 24, was: 133.9 }]).title, "New 24-hour high: 133.97 BDT");

@@ -45,7 +45,7 @@ export function rejects(spec, ad) {
   if (spec.blocked.includes(ad.trader)) return "blocked";
   if (ad.orders < spec.minOrders) return "orders";
   if (ad.finish + 1e-9 < spec.minFinish) return "finish";
-  if (spec.merchantOnly && !ad.merchant) return "merchant";
+  if (!spec.unverified && !ad.merchant) return "merchant";
   if (spec.payTypes.length && !spec.payTypes.some((p) => ad.methodIds.includes(p.id))) return "method";
   if (spec.amount) {
     const total = spec.unit === "asset" ? spec.amount * ad.price : spec.amount;
@@ -53,6 +53,33 @@ export function rejects(spec, ad) {
   } else if (DOLLARS.includes(spec.asset) && ad.max < TINY * ad.price) return "tiny";
   return null;
 }
+
+const text = (value, max) => (typeof value === "string" ? value.slice(0, max) : "");
+const texts = (list) => (Array.isArray(list) ? list : []).slice(0, 20).map((x) => text(x, 60)).filter(Boolean);
+const size = (value) => (Number.isFinite(value) && value >= 0 && value < 1e15 ? value : 0);
+
+/** Offers that somebody else looked up. Takes only what an offer has, and judges them itself. */
+export function readOffers(spec, ...lists) {
+  const found = new Map();
+  for (const o of lists.flat().slice(0, 3 * SHOWN)) {
+    const ad = {
+      id: text(o?.id, 40), price: size(o?.price), min: size(o?.min), max: size(o?.max), methods: texts(o?.methods), methodIds: texts(o?.methodIds),
+      trader: text(o?.trader, 60), merchant: o?.merchant === true, orders: size(o?.orders), finish: size(o?.finish),
+    };
+    if (ad.id && ad.trader && ad.price) found.set(ad.id, ad);
+  }
+  const ads = [...found.values()].sort((a, b) => gain(spec.side, b.price, a.price));
+  const judged = ads.map((ad) => ({ ad, why: rejects(spec, ad) }));
+  return {
+    side: spec.side,
+    offers: judged.filter((x) => !x.why).map((x) => x.ad).slice(0, SHOWN),
+    skipped: judged.filter((x) => x.why).map(({ ad, why }) => ({ ...ad, why })).slice(0, 3),
+  };
+}
+
+/** Payment methods that somebody else looked up. */
+export const readMethods = (list) =>
+  (Array.isArray(list) ? list : []).filter((m) => typeof m?.id === "string" && /^[\w.-]{1,60}$/.test(m.id)).slice(0, 400).map((m) => ({ id: m.id, name: text(m.name, 60) || m.id }));
 
 /** In a browser: never send a Binance session, even if this browser has one. */
 const withoutCookies = (url, init) => globalThis.fetch(url, { ...init, credentials: "omit" });
@@ -95,7 +122,7 @@ export class Market {
       tradeType: spec.side,
       payTypes: spec.payTypes.map((p) => p.id).sort(),
       transAmount: spec.amount && spec.unit === "fiat" ? String(spec.amount) : "",
-      publisherType: spec.merchantOnly ? "merchant" : null,
+      publisherType: spec.unverified ? null : "merchant",
     };
     const key = JSON.stringify(body);
     if (!this.pages.has(key)) this.pages.set(key, this.loadPage(body));
@@ -166,8 +193,8 @@ export class Market {
 /** The exact offer on Binance. */
 export const offerUrl = (ad) => `https://c2c.binance.com/en/adv?code=${encodeURIComponent(ad.id)}`;
 
-/** All offers for this market on Binance. */
-export const marketUrl = (s) =>
-  s.side === "SELL"
-    ? `https://p2p.binance.com/en/trade/sell/${s.asset}?fiat=${s.fiat}&payment=all-payments`
-    : `https://p2p.binance.com/en/trade/all-payments/${s.asset}?fiat=${s.fiat}`;
+/** All offers for this market on Binance. Its address has room for one payment method. */
+export function marketUrl({ side, asset, fiat, payTypes = [] }) {
+  const pay = payTypes.length === 1 ? encodeURIComponent(payTypes[0].id) : "all-payments";
+  return side === "SELL" ? `https://p2p.binance.com/en/trade/sell/${asset}?fiat=${fiat}&payment=${pay}` : `https://p2p.binance.com/en/trade/${pay}/${asset}?fiat=${fiat}`;
+}

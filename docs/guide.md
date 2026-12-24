@@ -44,7 +44,7 @@ You can set this for each alert under **This alert runs**. For buying, the choic
 
 ## Is my rate realistic?
 
-Type the rate you want, and a note below the box tells you what to expect. It looks at the last 7 days and counts only offers that fit your filters, for example verified merchants only.
+Type the rate you want, and a note below the box tells you what to expect. It looks at the last 7 days and counts only offers that fit your filters.
 
 | It says | It means |
 | --- | --- |
@@ -53,7 +53,7 @@ Type the rate you want, and a note below the box tells you what to expect. It lo
 | **Not likely soon** | It is clearly above the best of these days |
 | **Not quite possible right now** | It is far above anything seen. Example: the rate is 133 and you want 137. |
 
-If your rate is out of reach, it suggests a number that the rate got to on at least half of the days. Tap it to use it. If you only count verified merchants, it also tells you what the rest of the market pays.
+If your rate is out of reach, it suggests a number that the rate got to on at least half of the days. Tap it to use it. It also tells you what traders who aren't verified pay.
 
 In the first days there is no history yet, so it compares with the rate right now. Nobody can know the future: the note only says what was normal lately.
 
@@ -87,7 +87,9 @@ On Binance, the offer at the top is often one you can't use: the wrong payment m
 | **Payment methods** | Only offers with one of these count, for example bKash or Nagad | None chosen: all count |
 | **Completed orders, at least** | How many of their orders the trader finishes | 90% |
 | **Orders in 30 days, at least** | Offers from traders with very few orders are often bait | 20 |
-| **Verified merchants only** | Merchants are checked more closely by Binance, but there are fewer of them | Off |
+| **Also count traders who aren't verified** | Off, only verified merchants count, whom Binance has checked. On, you see more offers, but trading with them is riskier. | Off |
+
+**Verified merchants and others.** On the Rates screen, right above the offers, you see who counts at the moment. With **Include others**, the rate, the highs and the alerts also follow traders who aren't verified. The app warns you first, marks their offers with **Not verified**, and says so in every alert. **Verified only** takes you back.
 
 While you change them, a line at the bottom shows the best rate with these filters. Your chart and your highs stay when you change a filter: they move to the new level.
 
@@ -218,7 +220,12 @@ On the phone, important alerts then come through Telegram, so you don't get them
 ## Questions and answers
 
 **Binance shows a better rate than the app. Why?**
-Binance puts promoted offers at the top and shows all payment methods and limits. On the Rates screen, look under **Better-looking offers that don't count, and why**. Every offer there has its reason next to it.
+The app counts verified merchants only. On Binance you see the same if you turn on the filter for verified merchants there, choose your payment method and enter your amount. Binance also puts promoted offers at the top. On the Rates screen, look under **Better-looking offers that don't count, and why**. Every offer there has its reason next to it.
+
+**The bot says that Binance doesn't answer this server.**
+Binance doesn't answer requests from every place, and some of Cloudflare's servers are refused. Your phone and your browser are ordinary visitors, so they get an answer. [Connect one of them](#connect-the-app-or-the-extension-to-a-bot) and keep it running: it looks at the rates and passes them on, and the bot sends the alerts as usual. If the bot is yours, your device does that for your friends' alerts too. The bot tries again every ten minutes and goes on alone as soon as Binance answers. `/stats` shows how things stand.
+
+If you want alerts without any device of yours, run the server on a computer that stays on, at home for example. [This is how](../README.md#alerts-day-and-night), at the end of that part.
 
 **My target was 134 and Binance showed 134 for a moment, but I got no alert.**
 The app looks every minute or two. An offer that comes and goes in between can't be seen. An offer far above all others must also still be there at the next check, because most of those are bait.

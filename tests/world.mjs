@@ -4,6 +4,7 @@ import { createHmac } from "node:crypto";
 import { onRequest } from "../server/api.js";
 import { Engine } from "../server/engine.js";
 import { openDatabase } from "../server/node.js";
+import { Market } from "../shared/market.js";
 
 export const TOKEN = "1234567:not-a-real-token-only-for-the-tests"; // made up
 export const URL_ = "https://rates.example.workers.dev";
@@ -28,6 +29,7 @@ export async function world({ setUp = true, rate = 133.5 } = {}) {
     const { host, pathname } = new URL(url);
     if (host === "p2p.binance.com") {
       w.binance++;
+      if (w.refused) return new Response("<h1>403 ERROR</h1>Request blocked.", { status: 403, headers: { "content-type": "text/html" } });
       if (w.down) return new Response("", { status: 503 });
       const body = init.body && JSON.parse(init.body);
       return Response.json({ code: "000000", data: w.offers?.(body) ?? [offer(w.rate), offer(w.rate - 0.1, { name: "Second" })] });
@@ -52,9 +54,12 @@ export async function world({ setUp = true, rate = 133.5 } = {}) {
     w.pushes.push([url, init]);
     return new Response(null, { status: w.pushStatus ?? 201 });
   };
-  w.engine = new Engine({
-    db: openDatabase(":memory:"), wake: (t) => (w.wakeAt = t), fetch, now: () => w.now, log: { error: (...a) => w.log.push(a.join(" ")), log: () => {} },
-  });
+  const db = openDatabase(":memory:");
+  /** Also used to start the server again with the same data. */
+  w.start = () => {
+    w.engine = new Engine({ db, wake: (t) => (w.wakeAt = t), fetch, now: () => w.now, log: { error: (...a) => w.log.push(a.join(" ")), log: () => {} } });
+  };
+  w.start();
 
   w.api = async (path, body, auth, method = body === undefined ? "GET" : "POST") => {
     const res = await onRequest(
@@ -92,6 +97,14 @@ export async function world({ setUp = true, rate = 133.5 } = {}) {
     const text = Object.keys(fields).sort().map((k) => `${k}=${fields[k]}`).join("\n");
     const secret = createHmac("sha256", "WebAppData").update(token).digest();
     return `tma ${new URLSearchParams({ ...fields, hash: createHmac("sha256", secret).update(text).digest("hex") })}`;
+  };
+  /** What the phone or browser of this person does for a server that Binance refuses. Returns what was wanted. */
+  w.help = async (id, rate, offers = [offer(rate), offer(rate - 0.1, { name: "Second" })]) => {
+    const answer = await w.api("/api/wanted?now", undefined, w.miniApp(id));
+    const market = new Market({ fetch: async () => Response.json({ code: "000000", data: offers }) });
+    const rates = await Promise.all((answer.rates ?? []).map(async ({ id, spec }) => ({ id, ...(await market.offers(spec)) })));
+    if (rates.length) await w.api("/api/rates", { rates }, w.miniApp(id));
+    return answer;
   };
   w.watchOf = (id) => w.engine.watches(id)[0];
   w.feedOf = (id) => JSON.parse(w.engine.user(id).feed);

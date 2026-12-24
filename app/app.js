@@ -20,6 +20,7 @@ import { settings } from "./settings.js";
 const SCREENS = { home, alerts, updates, settings };
 const NAV = { home: "rates", alerts: "alerts", updates: "updates", settings: "settings" };
 const REFRESH = 30e3;
+const OLD_HELP = 10 * 60e3; // a refused server had no rates from any device for this long
 const OLD = 90e3; // when someone opens the app, a rate older than this is looked up again
 
 export class App {
@@ -66,6 +67,10 @@ export class App {
   get dayAndNight() {
     return Boolean(this.snap?.cloud);
   }
+  /** Does Binance refuse the server, so that phones and browsers have to look at the rates for it? */
+  get helped() {
+    return Boolean(this.snap?.cloud?.blind);
+  }
   get unread() {
     return this.snap?.feed.filter((e) => e.t > this.snap.seen).length ?? 0;
   }
@@ -104,6 +109,11 @@ export class App {
       if (["signIn", "gone", "waiting", "blocked"].includes(e.code)) this.snap = null;
     }
     this.render();
+  }
+
+  /** Do alerts reach them right now, wherever they are? */
+  get running() {
+    return this.dayAndNight && (!this.helped || this.snap.cloud.blind.fed > Date.now() - OLD_HELP);
   }
 
   /** Someone opens the app, so show the rate of this moment. While an alert rests, the last look can be minutes ago. */
@@ -224,7 +234,7 @@ export class App {
       "header",
       { class: "top" },
       this.brand("top"),
-      h("div", { class: "hello" }, h("b", {}, name ? this.t("hello", { name }) : this.t("helloPlain")), h("p", {}, h("i", { class: `live ${this.dayAndNight ? "on" : ""}` }), this.t(this.dayAndNight ? "modeCloud" : "modeLocal"))),
+      h("div", { class: "hello" }, h("b", {}, name ? this.t("hello", { name }) : this.t("helloPlain")), h("p", {}, h("i", { class: `live ${this.running ? "on" : ""}` }), this.t(this.helped ? "modeHelped" : this.dayAndNight ? "modeCloud" : "modeLocal"))),
       h(
         "div",
         { class: "tools" },

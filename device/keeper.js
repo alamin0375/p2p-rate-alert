@@ -13,9 +13,9 @@
 //   prefs           optional: other first settings than DEFAULT_PREFS
 //   quietAlways     optional: show quiet notes even if a server is connected and pop-ups are off
 //   linkedEvery     optional: (prefs) => minutes between looks at the server, normally 2
-import { HOUR, heldUntil } from "../shared/core.js";
+import { HOUR, cleanSpec, heldUntil, seriesKey } from "../shared/core.js";
 import { describe } from "../shared/alerts.js";
-import { marketUrl, offerUrl } from "../shared/market.js";
+import { Market, marketUrl, offerUrl } from "../shared/market.js";
 import { alertMessage, doneText } from "../shared/messages.js";
 import { Telegram, TelegramError, looksLikeToken } from "../shared/telegram.js";
 import { t } from "../shared/words.js";
@@ -49,22 +49,77 @@ export class Keeper {
   // -------------------------------------------------------------- Checking
 
   async plan() {
-    const { link } = await this.store.get("link");
+    const { link, snap } = await this.store.get(["link", "snap"]);
     const prefs = await this.prefs();
-    await this.place.every(link ? (this.place.linkedEvery?.(prefs) ?? 2) : prefs.every);
+    await this.place.every(link && !snap?.cloud?.blind ? this.pace(prefs) : prefs.every);
+  }
+
+  /** Minutes between looks at the server. */
+  pace(prefs) {
+    return this.place.linkedEvery?.(prefs) ?? 2;
   }
 
   /** `asked`: somebody wants to see the rate now, and not only what is due. Returns false if nobody answered. */
   async check(online = true, asked = false) {
     await this.place.ready;
     const { link } = await this.store.get("link");
-    const latest = () => this.ask(link, "GET", "/state");
-    const answered = link
-      ? await (asked ? this.ask(link, "POST", "/check", {}).catch(latest) : latest()).then(() => true, () => false) // a server from version 2.0 has no /check
-      : await this.local.round(online, asked);
+    const answered = link ? await this.follow(link, asked).then(() => true, () => false) : await this.local.round(online, asked);
     await this.showRate();
     if (online) await this.lookForUpdate();
     return answered;
+  }
+
+  /**
+   * Gets the latest from the server. Binance does not answer every server. For one that is refused, this
+   * device looks at the rates, as the ordinary visitor it is, and passes them on.
+   */
+  async follow(link, asked) {
+    const { snap } = await this.store.get("snap");
+    const due = asked || !(this.followed > Date.now() - this.pace(await this.prefs()) * 60e3 + 5e3);
+    const latest = () => {
+      this.followed = Date.now();
+      return this.ask(link, "GET", "/state");
+    };
+    let { blind } = snap?.cloud ?? {};
+    if (!blind) {
+      const now = await (asked ? this.ask(link, "POST", "/check", {}).catch(latest) : latest()); // a server from version 2.0 has no /check
+      blind = now.cloud?.blind;
+      if (!blind) return;
+    }
+    const found = await this.help(link, asked);
+    if (due || !found) await latest();
+    else await this.show(found);
+  }
+
+  /** Looks up what the server wants to know. Returns what was found, or null if it no longer needs help. */
+  async help(link, asked) {
+    const { blind, rates, methods } = await this.ask(link, "GET", `/wanted${asked ? "?now" : ""}`);
+    if (!blind) return null;
+    const market = new Market({ fetch: this.place.fetch });
+    const found = [];
+    for (const { id, spec } of rates) {
+      const { offers, skipped } = (await market.offers(cleanSpec(spec)).catch(() => null)) ?? {};
+      if (offers) found.push({ id, spec, offers, skipped });
+    }
+    if (rates.length && !found.length) throw new ApiProblem("binanceDown"); // refused here too, or offline
+    const lists = {};
+    for (const fiat of methods) lists[fiat] = await market.methods(fiat).catch(() => []);
+    if (found.length || methods.length) await this.ask(link, "POST", "/rates", { rates: found.map(({ id, offers, skipped }) => ({ id, offers, skipped })), methods: lists });
+    return found;
+  }
+
+  /** Shows what this device just found, without loading everything from the server again. */
+  async show(found) {
+    const { snap } = await this.store.get("snap");
+    const now = Date.now();
+    for (const { spec, offers, skipped } of found) {
+      for (const { view } of snap.watches.filter((w) => seriesKey(w.spec) === seriesKey(spec))) {
+        const price = offers[0]?.price ?? null;
+        Object.assign(view, { price, offers, skipped, checkedAt: now, error: null });
+        if (price && view.day) Object.assign(view.day, price > view.day.hi && { hi: price, hiAt: now }, price < view.day.lo && { lo: price, loAt: now });
+      }
+    }
+    await this.store.set({ snap });
   }
 
   /** Once a day. Nothing updates this app by itself, so people should hear about a new version. */
@@ -96,8 +151,9 @@ export class Keeper {
 
   /** The server's latest. Shows what is new since the last time. */
   async arrived(snap) {
-    const { told = snap.now } = await this.store.get("told");
+    const { told = snap.now, snap: before } = await this.store.get(["told", "snap"]);
     await this.store.set({ snap, told: Math.max(told, snap.feed[0]?.t ?? 0) });
+    if (Boolean(before?.cloud?.blind) !== Boolean(snap.cloud?.blind)) await this.plan();
     const { popups } = await this.prefs();
     const fresh = snap.feed.filter((e) => e.t > told && !e.hush && (popups || (this.place.quietAlways && !e.loud))).slice(0, 3);
     for (const entry of fresh.reverse()) run(this.tell(entry, snap.me, false));
@@ -226,8 +282,16 @@ export class Keeper {
   async api(method, path, body) {
     await this.place.ready;
     if (this[path]) return (await this[path](body ?? {})) ?? { ok: true };
-    const { link } = await this.store.get("link");
-    const answer = await (link ? this.ask(link, method, path, body) : this.local.api(method, path, body));
+    const { link, snap } = await this.store.get(["link", "snap"]);
+    // These two need Binance. If the server is refused there, this device asks itself.
+    const own = !link || (snap?.cloud?.blind && /^\/(preview|methods)\b/.test(path));
+    let answer = await (own ? this.local.api(method, path, body) : this.ask(link, method, path, body));
+    // A new or changed alert should not have to wait for its first rate.
+    const old = (w) => !w.paused && !(w.view.checkedAt > Date.now() - 6 * 60e3);
+    if (link && method === "POST" && answer.cloud?.blind && answer.watches?.some(old)) {
+      const shown = await this.help(link).then(() => this.ask(link, "GET", "/state")).catch(() => null);
+      if (shown) answer = { ...answer, ...shown };
+    }
     if (method === "POST") await this.showRate();
     return answer;
   }

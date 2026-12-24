@@ -170,6 +170,14 @@ option { background: var(--card); color: var(--ink); }
 .legend { display: flex; gap: 8px; color: var(--soft); font-size: 13px; }
 .legend .icon { width: 15px; height: 15px; margin-top: 1px; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+/* A question that has to be answered first. */
+.ask { width: min(430px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 0; border: 0; border-radius: 18px; background: var(--card); color: var(--ink); }
+.ask::backdrop { background: rgb(0 0 0 / .55); }
+.ask > div { display: grid; gap: 12px; padding: 22px; }
+.ask .sign { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--badwash); color: var(--bad); }
+.ask .sign .icon { width: 22px; height: 22px; }
+.ask ul { display: grid; gap: 6px; margin: 0; padding: 0 0 0 20px; color: var(--soft); }
+.ask .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .banner { display: flex; gap: 9px; margin: 0 0 14px; padding: 11px 14px; border-radius: 12px; background: var(--badwash); color: var(--bad); }
 .banner.ask { align-items: center; background: var(--wash); color: var(--ink); }
 .banner.ask span:not(.btn span) { flex: 1; }
@@ -279,6 +287,9 @@ th { font-weight: 400; }
 .plain thead th { position: sticky; top: 0; background: var(--head); color: #fff; }
 .plain tbody { background: var(--inset); }
 
+.who-counts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin: 0 0 10px; }
+.who-counts .icon { width: 17px; height: 17px; color: var(--line); }
+.who-counts.risky .icon, .who .risky { color: var(--bad); }
 .offers table { border-radius: 14px; overflow: hidden; background: var(--inset); }
 .offers thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .offers tbody tr:not(.divider) { display: grid; grid-template: "who price" "pays limit" "done go" / minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; margin: 0 14px; padding: 12px 0; }

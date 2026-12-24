@@ -28,7 +28,9 @@ app = await startPage({
 /** The phone calls these: when the app comes to the front, for the back button, and from a notification. */
 window.resumed = () => app.open();
 window.goBack = () => {
-  if (app.editor) app.editor.close();
+  const question = document.querySelector("dialog[open]");
+  if (question) question.close();
+  else if (app.editor) app.editor.close();
   else if (app.tab !== "home") app.go("home");
   else return false;
   return true;

@@ -4,6 +4,7 @@ import { fmtGap, fmtRate, fmtSpan, targetFrom, watchTitle } from "../shared/aler
 import { button, card, choice, field, link, number, round, select, toggle } from "./controls.js";
 import { h, icon } from "./dom.js";
 import { outlook } from "./outlook.js";
+import { acceptRisk } from "./risk.js";
 
 /** Opens the form for an alert, or for a new one. `focus` names a field to start in. */
 export function edit(app, watch, focus) {
@@ -45,7 +46,7 @@ export class Editor {
       h("div", { class: "title" }, round("back", this.t("back"), () => this.close()), h("div", {}, h("h1", {}, this.t(watch ? "editAlert" : "newAlert")))),
       card(this.t("sectionTrade"), this.market(), this.amount, h("div", { class: "field" }, h("span", { class: "name" }, this.t("payment")), this.pays)),
       card(this.t("sectionTraders"), this.trust()),
-      h("section", { class: "card" }, h("h2", {}, this.t("sectionWhen")), this.runs, h("p", { class: "legend" }, icon("bell"), this.t(app.dayAndNight ? "loudMeansCloud" : "loudMeansLocal")), h("p", { class: "legend" }, icon("ring"), this.t(app.dayAndNight ? "callMeansCloud" : "callMeansLocal")), h("p", { class: "legend" }, icon("quiet"), this.t("quietMeans")), this.rules),
+      h("section", { class: "card" }, h("h2", {}, this.t("sectionWhen")), this.runs, h("p", { class: "legend" }, icon("bell"), this.t(app.helped ? "loudMeansHelped" : app.dayAndNight ? "loudMeansCloud" : "loudMeansLocal")), h("p", { class: "legend" }, icon("ring"), this.t(app.dayAndNight ? "callMeansCloud" : "callMeansLocal")), h("p", { class: "legend" }, icon("quiet"), this.t("quietMeans")), this.rules),
       card(null, field(this.t("name"), h("input", { type: "text", maxLength: 40, value: spec.name, placeholder: watchTitle(app.lang, { ...spec, name: "" }), oninput: (e) => (spec.name = e.target.value) }), this.t("nameHint"))),
       this.preview,
       h("div", { class: "actions" }, h("button", { class: "btn primary", type: "submit" }, this.t("save")), button(this.t("cancel"), () => this.close(), { kind: "outline" }), watch && this.remove()),
@@ -147,9 +148,22 @@ export class Editor {
         field(this.t("minFinish"), number("minFinish", spec.minFinish, (v) => ((spec.minFinish = v), this.changed()), { unit: "%" }), this.t("minFinishHint")),
         field(this.t("minOrders"), number("minOrders", spec.minOrders, (v) => ((spec.minOrders = v), this.changed())), this.t("minOrdersHint")),
       ),
-      toggle(this.t("merchantOnly"), spec.merchantOnly, (v) => ((spec.merchantOnly = v), this.changed()), this.t("merchantOnlyHint")),
+      this.everyone(),
       this.traders,
     ];
+  }
+
+  /** Traders who are not verified only count after the warning. */
+  everyone() {
+    const { spec } = this;
+    const el = toggle(this.t("unverified"), spec.unverified, async (on) => {
+      const input = el.querySelector("input");
+      input.checked = false; // until they have said yes
+      spec.unverified = on && (await acceptRisk(this.app, spec.side));
+      input.checked = spec.unverified;
+      this.changed();
+    }, this.t("unverifiedHint"));
+    return el;
   }
 
   drawTraders() {
