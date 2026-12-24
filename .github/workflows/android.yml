@@ -1,4 +1,4 @@
-# Builds the Android app and tries it on a real Android 16, whenever a part of it changes.
+# Builds the Android app and tries it on a real Android 14 and 16, whenever a part of it changes.
 name: Android
 
 on:
@@ -18,8 +18,12 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        android: [34, 36] # 34 is Android 14, 36 is Android 16
     env:
-      IMAGE: system-images;android-36;default;x86_64
+      IMAGE: system-images;android-${{ matrix.android }};default;x86_64
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -60,5 +64,5 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: pictures
+          name: pictures-${{ matrix.android }}
           path: android/app/build/pictures

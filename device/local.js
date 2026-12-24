@@ -57,7 +57,9 @@ export class Local {
   async look(watches) {
     const market = new Market({ fetch: this.fetch });
     let answers = 0;
-    for (const [key, group] of Map.groupBy(watches, (w) => seriesKey(w.spec))) {
+    const groups = new Map(); // not Map.groupBy, because phones can have an older web component
+    for (const w of watches) groups.set(seriesKey(w.spec), [...(groups.get(seriesKey(w.spec)) ?? []), w]);
+    for (const [key, group] of groups) {
       const before = await this.history(group[0].spec);
       let step;
       try {

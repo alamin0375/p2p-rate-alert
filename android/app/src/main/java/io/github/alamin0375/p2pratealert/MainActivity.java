@@ -24,7 +24,7 @@ import android.window.OnBackInvokedDispatcher;
 public final class MainActivity extends Activity {
     private static final String TAB = "tab";
     /** Something the pages need that old versions of Android's web component do not have. */
-    private static final String MODERN = "typeof Map.groupBy === 'function' && CSS.supports('width', '1cqi')";
+    private static final String MODERN = "CSS.supports('width', '1cqi') && CSS.supports('height', '1dvh')";
 
     /** The app, while it is on the screen. */
     @SuppressLint("StaticFieldLeak") // let go in onPause
