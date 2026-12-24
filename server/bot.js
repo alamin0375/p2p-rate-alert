@@ -522,6 +522,8 @@ async function onButton(engine, { id, from, data = "", message: shown }) {
 /** Handles one update from Telegram. */
 export async function onUpdate(engine, update) {
   if (!engine.allow(`update ${update.update_id}`, 1)) return; // Telegram sometimes delivers one twice
+  const { from } = update.message ?? update.callback_query ?? {};
+  if (from) engine.keepUsername(from);
   if (update.message) await onMessage(engine, update.message);
   else if (update.callback_query) await onButton(engine, update.callback_query);
   else if (update.my_chat_member) {

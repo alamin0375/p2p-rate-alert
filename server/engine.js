@@ -160,6 +160,12 @@ export class Engine {
     this.db.all("UPDATE users SET calls = ?, username = ? WHERE id = ?", on ? 1 : 0, username ?? this.user(id).username, id);
   }
 
+  /** People can change their username, and somebody else can take the old one. That person's phone must not ring. */
+  keepUsername({ id, username }) {
+    const user = this.user(id);
+    if (user?.calls && user.username !== username) this.setCalls(id, Boolean(username), username);
+  }
+
   isOwner(id) {
     return this.config("owner") === id;
   }

@@ -68,7 +68,7 @@ export async function world({ setUp = true, rate = 133.5 } = {}) {
       w.engine,
       new Request(`${URL_}/telegram`, { method: "POST", headers: { "x-telegram-bot-api-secret-token": secret ?? "" }, body: JSON.stringify({ update_id: ++w.updates, ...update }) }),
     );
-  const person = (id, lang = "en") => ({ id, first_name: `P${id}`, username: w.nameless ? undefined : `person_${id}`, language_code: lang });
+  const person = (id, lang = "en") => ({ id, first_name: `P${id}`, username: w.nameless ? undefined : (w.renamed ?? `person_${id}`), language_code: lang });
   /** Someone types something. Returns the texts they got back. */
   w.type = async (id, text, lang) => {
     const before = w.sent.length;

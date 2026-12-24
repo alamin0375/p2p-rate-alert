@@ -318,6 +318,19 @@ test("nobody can make someone else's phone ring", async () => {
   await w.engine.calling;
   const { cloud } = await w.api("/api/state", undefined, me);
   assert.deepEqual([cloud.calls, cloud.username], [true, "person_1"]);
+
+  // Someone changes their username: from their next message on, the calls go to the new one.
+  w.renamed = "new_name";
+  await w.type(1, "/rate");
+  await w.api("/api/test", { loud: true, call: true }, me);
+  await w.engine.calling;
+  assert.equal(w.rings.at(-1).user, "@new_name");
+  Object.assign(w, { renamed: null, nameless: true });
+  await w.type(1, "/rate");
+  assert.equal(w.engine.user(1).calls, false, "and without a username there is nobody to call");
+  w.nameless = false;
+  await w.press(1, "ring");
+  await w.engine.calling;
   assert.equal((await w.api("/api/calls/stop", {}, me)).cloud.calls, false);
 });
 
