@@ -64,6 +64,15 @@ final class Notices {
         context.getSystemService(NotificationManager.class).createNotificationChannel(channel);
     }
 
+    /**
+     * What kind of notification it is. Android 16 mutes everything for two minutes after the phone was
+     * started or left airplane mode, except for a few kinds like reminders and alarms.
+     */
+    private static String category(String channel) {
+        if (channel.equals(CHANNEL_CALL)) return Notification.CATEGORY_ALARM;
+        return channel.equals(CHANNEL_QUIET) ? Notification.CATEGORY_STATUS : Notification.CATEGORY_REMINDER;
+    }
+
     /** Shows one alert or note, see notify() in android/web/engine.js. */
     static void show(Context context, String json) {
         try {
@@ -72,6 +81,7 @@ final class Notices {
             String channel = notice.getString("channel");
             Notification.Builder builder = new Notification.Builder(context, channel)
                 .setSmallIcon(R.drawable.notice)
+                .setCategory(category(channel))
                 .setColor(GREEN)
                 .setContentTitle(notice.getString("title"))
                 .setContentText(notice.getString("text"))
@@ -108,6 +118,7 @@ final class Notices {
             .setContentTitle(rate + " · " + shown.optString("name", context.getString(R.string.app_name)))
             .setContentText(note.isEmpty() || range.isEmpty() ? note + range : range + " · " + note)
             .setOngoing(true)
+            .setCategory(Notification.CATEGORY_STATUS)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setContentIntent(openApp(context, "home"))

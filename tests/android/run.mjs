@@ -35,13 +35,14 @@ const check = (what, ok, more = "") => {
 };
 /** What is on the screen, also outside of our app, as XML. Empty while something is still moving. */
 const screen = () => shell("rm -f /data/local/tmp/ui.xml; uiautomator dump /data/local/tmp/ui.xml > /dev/null 2>&1; cat /data/local/tmp/ui.xml 2> /dev/null || true");
-/** Taps something on the screen. `text` can be several, as a|b. */
-function tap(text) {
-  const xml = screen();
-  const [, x1, y1, x2, y2] = xml.match(new RegExp(`(?:text|content-desc)="(?:${text})"[^>]*?bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`, "i")) ?? [];
-  if (x1 === undefined) return false;
-  shell(`input tap ${(Number(x1) + Number(x2)) / 2} ${(Number(y1) + Number(y2)) / 2}`);
-  return true;
+/** The middle of everything on the screen that says this. `text` can be several, as a|b. */
+function places(text, xml = screen()) {
+  const found = xml.matchAll(new RegExp(`(?:text|content-desc)="(?:${text})"[^>]*?bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`, "gi"));
+  return [...found].map(([, ...sides]) => sides.map(Number)).map(([x1, y1, x2, y2]) => ({ x: (x1 + x2) / 2, y: (y1 + y2) / 2 }));
+}
+function tap(text, [place] = places(text)) {
+  if (place) shell(`input tap ${place.x} ${place.y}`);
+  return Boolean(place);
 }
 const picture = (name) => writeFileSync(join(PICTURES, `${name}.png`), execFileSync("adb", ["exec-out", "screencap", "-p"], { maxBuffer: 1e8 }));
 /** All texts on the screen, to find out what went wrong. */
@@ -194,9 +195,18 @@ look();
 const near = await until("closed, and close to the target: a loud alert", () => find("loud_bell"));
 check("it says what happened", near?.title === "Almost at target: 134.57 BDT" && near?.text?.includes("500 USDT = 67,285 BDT"), JSON.stringify(near));
 check("with the two buttons", near?.actions.join() === "All offers,I sold it", JSON.stringify(near?.actions));
-/** Opens the notifications and waits until a text is there. */
-const panel = (what, text) => until(what, () => (shell("cmd statusbar expand-notifications"), new RegExp(`"${text}"`, "i").test(screen())), 40);
-await panel("the notification shows its buttons", "I sold it");
+/** Opens the notifications, and the one with this title in full, until a text is there. */
+const panel = (what, title, text = title) =>
+  until(what, () => {
+    shell("cmd statusbar expand-notifications");
+    const xml = screen();
+    if (places(text, xml).length) return true;
+    const [ours] = places(title, xml);
+    if (ours) tap("", places("Expand", xml).sort((a, b) => Math.abs(a.y - ours.y) - Math.abs(b.y - ours.y)));
+    return false;
+  }, 40);
+check("Android treats it as a reminder, which is never muted", /category=reminder/.test(shell("dumpsys notification --noredact").split("NotificationRecord(").find((x) => x.includes("channel=loud_bell")) ?? ""));
+await panel("the notification shows its buttons", "Almost at target: 134\\.57 BDT", "I sold it");
 picture("5-notification");
 check('"I sold it" can be pressed there', tap("I sold it"));
 await until("then it is silent until the next payment", async () => JSON.parse(await page.evaluate(() => window.phone.load("me"))).watches[0].waiting === true);
