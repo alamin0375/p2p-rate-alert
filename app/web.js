@@ -109,7 +109,7 @@ function welcome(app, bot) {
 
 if (host.api) {
   app = new App(host);
-  await app.refresh();
+  await app.open();
   // Times and quiet hours follow the clock of the device in your hand.
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   if (app.snap && zone && zone !== app.snap.me.zone) app.send("/profile", { zone });

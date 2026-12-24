@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_SPEC, HOUR, cleanSpec, seriesKey } from "../shared/core.js";
+import { Keeper } from "../device/keeper.js";
 import { Local } from "../device/local.js";
 import { moveAlerts, readAddress } from "../device/connect.js";
 import { fromVersion1 } from "../extension/upgrade.js";
@@ -161,6 +162,35 @@ test("while waiting, the rate goes on being recorded, with fewer checks", async 
   assert.ok(view.chart.day.length >= 24);
   b.down = true;
   assert.deepEqual(await b.pass(40), [], "and an outage is nobody's problem while waiting");
+});
+
+test("opening the app shows the rate of this moment, even while waiting", async () => {
+  const b = browser({ rate: 133.5 });
+  await b.pass(2);
+  await waitForPayment(b);
+  await b.pass(3, 133.9);
+  const price = async () => (await b.local.api("GET", "/state")).watches[0].view.price;
+  assert.equal(await price(), 133.5, "the next look is not due yet");
+  await b.local.round(true, true);
+  assert.equal(await price(), 133.9);
+  assert.deepEqual(b.shown, [], "without any alert");
+});
+
+test("the same through a server, also if that is still version 2.0", async (t) => {
+  for (const [status, expected] of [[200, ["/api/check"]], [404, ["/api/check", "/api/state"]]]) {
+    const asked = [];
+    const snap = { now: 5, watches: [], feed: [], seen: 0, me: { lang: "en" }, cloud: {} };
+    t.mock.method(globalThis, "fetch", async (url) => {
+      const { pathname } = new URL(url);
+      asked.push(pathname);
+      return pathname === "/api/check" && status === 404 ? Response.json({ error: "notFound" }, { status }) : Response.json(snap);
+    });
+    const store = memory({ link: { url: "https://rates.example", token: "x" } });
+    const keeper = new Keeper({ store, start: { lang: "en", zone: "Asia/Dhaka", fiat: "BDT" }, showRate: () => {} });
+    assert.deepEqual(await keeper.answer("POST", "/check", { online: false }), { answer: { ok: true } });
+    assert.deepEqual(asked, expected);
+    assert.deepEqual(store.data.snap, snap);
+  }
 });
 
 test("another amount after a payment keeps the highs, moved to the rate for that amount", async () => {

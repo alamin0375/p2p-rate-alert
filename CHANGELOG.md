@@ -18,6 +18,7 @@
 
 **Easier to use**
 - New users answer four short questions instead of finding the long form.
+- Opening the app, or pressing refresh, always shows the rate of that moment.
 - Changing your filters keeps the chart and the highs.
 - The main card says how good the rate is right now, for example "Better than 87% of the last 7 days".
 - The app and the extension tell you when there is a new version.

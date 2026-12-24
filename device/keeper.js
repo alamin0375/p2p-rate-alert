@@ -54,11 +54,13 @@ export class Keeper {
     await this.place.every(link ? (this.place.linkedEvery?.(prefs) ?? 2) : prefs.every);
   }
 
-  async check(online = true) {
+  /** `asked`: somebody wants to see the rate now, and not only what is due. */
+  async check(online = true, asked = false) {
     await this.place.ready;
     const { link } = await this.store.get("link");
-    if (link) await this.ask(link, "GET", "/state").catch(() => {});
-    else await this.local.round(online);
+    const latest = () => this.ask(link, "GET", "/state");
+    if (!link) await this.local.round(online, asked);
+    else await (asked ? this.ask(link, "POST", "/check", {}).catch(latest) : latest()).catch(() => {}); // a server from version 2.0 has no /check
     await this.showRate();
     if (online) await this.lookForUpdate();
   }
@@ -241,8 +243,8 @@ export class Keeper {
 
   // Things only a device can do.
 
-  "/check"() {
-    return this.check();
+  "/check"({ online }) {
+    return this.check(online, true);
   }
 
   async "/prefs"() {

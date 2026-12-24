@@ -363,6 +363,21 @@ test("the app can start and end the waiting too, but only for your own alerts", 
   assert.equal((await w.api("/api/watch/done", { id }, me)).watches[0].waiting, true);
 });
 
+test("opening the app shows the rate of this moment, also for an alert that rests", async () => {
+  const w = await world({ rate: 133.5 });
+  await w.type(1, "/start");
+  const me = w.miniApp(1);
+  await w.api("/api/watch/done", { id: w.watchOf(1).id }, me);
+  const sent = await w.pass(4, 133.9);
+  const price = async (path, body) => (await w.api(path, body, me)).watches[0].view.price;
+  assert.equal(await price("/api/state"), 133.5, "the next look is not due yet");
+  assert.equal(await price("/api/check", {}), 133.9);
+  w.rate = 134.2;
+  assert.equal(await price("/api/check", {}), 133.9, "a rate from just now does not need another look");
+  assert.deepEqual(sent, []);
+  assert.equal((await w.api("/api/check", {})).error, "signIn");
+});
+
 test("a server from version 2.0 learns the new things without losing anything", async () => {
   const db = openDatabase(":memory:");
   db.exec(`CREATE TABLE watches (id INTEGER PRIMARY KEY, user INTEGER NOT NULL, series INTEGER NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL DEFAULT '{}',

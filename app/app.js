@@ -20,6 +20,7 @@ import { settings } from "./settings.js";
 const SCREENS = { home, alerts, updates, settings };
 const NAV = { home: "rates", alerts: "alerts", updates: "updates", settings: "settings" };
 const REFRESH = 30e3;
+const OLD = 90e3; // when someone opens the app, a rate older than this is looked up again
 
 export class App {
   constructor(host) {
@@ -28,6 +29,9 @@ export class App {
     this.problem = null;
     this.range = "day"; // chart
     this.editor = null; // the open alert form, kept while it is open so nothing typed gets lost
+    this.form = null; // the same for the small form in the green card: { id, waiting, parts }
+    this.checking = false; // is it asking Binance right now?
+    this.brands = {};
     this.main = h("main", { tabIndex: -1 });
     this.toasts = h("div", { class: "toasts", role: "status" });
     this.root = h("div", { class: `app ${host.kind}` });
@@ -36,7 +40,7 @@ export class App {
 
     this.tab = this.tabFromAddress();
     addEventListener("hashchange", () => this.go(this.tabFromAddress()));
-    document.addEventListener("visibilitychange", () => !document.hidden && this.refresh());
+    document.addEventListener("visibilitychange", () => !document.hidden && this.open());
     setInterval(() => !document.hidden && this.refresh(), REFRESH);
     setInterval(() => this.showChecked(), 5000);
     host.onChange?.(() => this.refresh());
@@ -102,6 +106,13 @@ export class App {
     this.render();
   }
 
+  /** Someone opens the app, so show the rate of this moment. While an alert rests, the last look can be minutes ago. */
+  async open() {
+    await this.refresh();
+    const { paused, view } = (this.snap && this.watch) || {};
+    if (!paused && view?.checkedAt < Date.now() - OLD) await this.checkNow();
+  }
+
   adopt(answer) {
     if (answer?.watches) this.snap = answer;
     document.documentElement.lang = this.lang;
@@ -130,6 +141,7 @@ export class App {
 
   go(tab) {
     if (tab !== "alerts") this.editor = null;
+    if (tab !== "home") this.form = null;
     if (tab !== this.tab) this.main.scrollTop = 0;
     this.tab = tab;
     if (location.hash.slice(1) !== tab) history.replaceState(null, "", `#${tab}`);
@@ -150,6 +162,7 @@ export class App {
     this.root.replaceChildren(...(shut ? [page] : [this.side(), page, this.bottom()]));
     this.main.scrollTop = scroll;
     this.showChecked();
+    this.showChecking();
     this.showTitle();
     this.host.drawn?.(this);
   }
@@ -181,15 +194,16 @@ export class App {
     );
   }
 
-  brand() {
-    return h("a", { class: "brand", href: "#home" }, h("img", { src: this.host.logo, alt: "", width: 26, height: 26 }), h("b", {}, "P2P Rate Alert"));
+  /** Always the same element in each place, because a new picture would flicker with every redraw. */
+  brand(place) {
+    return (this.brands[place] ??= h("a", { class: "brand", href: "#home" }, h("img", { src: this.host.logo, alt: "", width: 26, height: 26 }), h("b", {}, "P2P Rate Alert")));
   }
 
   side() {
     return h(
       "aside",
       { class: "side" },
-      this.brand(),
+      this.brand("side"),
       h("nav", {}, h("h2", {}, this.t("menuMain")), ["home", "alerts", "updates"].map((x) => this.navItem(x)), h("h2", {}, this.t("menuOther")), this.navItem("settings")),
     );
   }
@@ -205,29 +219,45 @@ export class App {
       this.render(true);
     };
     const theme = round(isDark() ? "sun" : "moon", this.t("theme"), flip);
-    if (shut) return h("header", { class: "top" }, this.brand(), h("div", { class: "tools" }, theme));
+    if (shut) return h("header", { class: "top" }, this.brand("top"), h("div", { class: "tools" }, theme));
     return h(
       "header",
       { class: "top" },
-      this.brand(),
+      this.brand("top"),
       h("div", { class: "hello" }, h("b", {}, name ? this.t("hello", { name }) : this.t("helloPlain")), h("p", {}, h("i", { class: `live ${this.dayAndNight ? "on" : ""}` }), this.t(this.dayAndNight ? "modeCloud" : "modeLocal"))),
       h(
         "div",
         { class: "tools" },
         this.host.expand && round("expand", this.t("expand"), this.host.expand),
         theme,
-        round("refresh", this.t("refresh"), (e) => this.checkNow(e.currentTarget)),
+        round("refresh", this.t("refresh"), () => this.checkNow(), { kind: "again" }),
         round("bell", this.unread ? this.t("unread", { n: this.unread }) : this.t("nav_updates"), () => this.go("updates"), { dot: this.unread > 0 }),
         name && h("span", { class: "face", "aria-hidden": "true" }, [...name][0].toUpperCase()),
       ),
     );
   }
 
-  async checkNow(el) {
-    el.classList.add("spin");
-    el.disabled = true;
-    await this.host.check?.();
+  /** Asks Binance right now, also for alerts that rest. */
+  async checkNow() {
+    if (this.checking) return;
+    this.checking = true;
+    this.showChecking();
+    await this.host.api("POST", "/check", { online: navigator.onLine }).catch(() => {}); // refresh() finds out what is wrong
+    this.checking = false;
     await this.refresh();
+    this.showChecking();
+  }
+
+  /** The arrow turns while it asks. */
+  showChecking() {
+    const el = this.root.querySelector(".again");
+    if (!el) return;
+    el.classList.toggle("spin", this.checking);
+    el.disabled = this.checking;
+  }
+
+  closeForm() {
+    this.form = null;
     this.render(true);
   }
 

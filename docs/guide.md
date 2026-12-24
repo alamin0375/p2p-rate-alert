@@ -161,7 +161,7 @@ If you get no alerts at all, the alert may be waiting for your next payment, or 
 
 ## On your phone
 
-**Android app.** It looks at the rate every 2 minutes, also while it is closed, and uses a few MB of data a day. While an alert waits for your next payment, it only looks every 5 minutes. In **Settings** you can change how often it looks, choose the sound, and tap **Put the rate on my home screen**.
+**Android app.** It looks at the rate every 2 minutes, also while it is closed, and uses a few MB of data a day. While an alert waits for your next payment, it looks every 5 minutes, and at once when you open the app. In **Settings** you can change how often it looks, choose the sound, and tap **Put the rate on my home screen**.
 
 Two permissions make it work: notifications, and working in the background. The app reminds you if one is missing. Some phones close apps to save power, for example Xiaomi, Oppo, Vivo and Realme. If alerts stop after a while, allow *Autostart* for the app in the phone's settings.
 

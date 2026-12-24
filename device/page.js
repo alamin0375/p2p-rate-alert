@@ -31,7 +31,6 @@ export async function startPage({ store, send, prefs, ...place }) {
       await api("POST", "/prefs");
     },
     api,
-    check: () => api("POST", "/check"),
     forgotten: async () => {
       await api("POST", "/disconnect");
       app.go("home");
@@ -63,7 +62,7 @@ export async function startPage({ store, send, prefs, ...place }) {
     app.adopt(snap);
     app.render();
   }
-  await app.refresh();
+  await app.open();
   return app;
 }
 

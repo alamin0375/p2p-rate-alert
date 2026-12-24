@@ -83,12 +83,12 @@ export class Local {
     if (!snoozed) this.show(entry, this.me.profile);
   }
 
-  /** The regular check of everything that is switched on. Alerts that only record the rate need fewer. */
-  round(online = true) {
+  /** The regular check of everything that is switched on. Alerts that only record the rate need fewer, unless somebody asked. */
+  round(online = true, asked = false) {
     return this.inTurn(async (me) => {
       const on = me.watches.filter((w) => !w.paused);
       const due = [];
-      for (const w of on) if (!w.waiting || !((await this.history(w.spec)).checkedAt > this.now() - REST)) due.push(w);
+      for (const w of on) if (asked || !w.waiting || !((await this.history(w.spec)).checkedAt > this.now() - REST)) due.push(w);
       if (due.length) {
         const answered = await this.look(due);
         // Without internet it is not Binance's fault, and this device's owner knows.

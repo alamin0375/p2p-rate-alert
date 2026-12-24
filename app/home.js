@@ -47,6 +47,7 @@ function hero(app, watch) {
   const { spec, view, paused, snooze, waiting } = watch;
   const sell = spec.side === "SELL";
   const rate = view.price ? fmtRate(view.price) : "–";
+  const form = app.form?.id === watch.id && app.form.waiting === Boolean(waiting) && app.form.parts;
   return h(
     "section",
     { class: "hero" },
@@ -57,11 +58,26 @@ function hero(app, watch) {
     paused
       ? h("div", { class: "goalrow" }, h("p", {}, app.t("isPaused")), button(app.t("resume"), () => app.send("/watch/pause", { id: watch.id, paused: false }), { kind: "ghost" }))
       : waiting
-        ? resting(app, watch)
-        : [goal(app, watch), spec.when === "ready" && busy(app, watch)],
+        ? form || resting(app, watch)
+        : [form || goal(app, watch), spec.when === "ready" && busy(app, watch)],
     snooze > 0 &&
       h("div", { class: "goalrow" }, h("p", {}, app.t("snoozed", { time: fmtTime(app.lang, app.zone, snooze, Date.now()) })), button(app.t("wake"), () => app.send("/watch/snooze", { id: watch.id, ms: 0 }), { kind: "ghost" })),
   );
+}
+
+/** What is known about this alert now. A form can be open for longer than that. */
+const latest = (app, { id }) => app.snap.watches.find((w) => w.id === id);
+const prospects = (app, watch) => {
+  const { spec, view } = latest(app, watch);
+  return { spec, price: view.price, week: view.chart.week };
+};
+
+/** Sends what a form in the green card says and closes it, unless something went wrong. */
+async function submit(app, path, body, done) {
+  const { form } = app;
+  app.form = null;
+  if (await app.send(path, body)) app.toast(done);
+  else app.form = form;
 }
 
 /** An alert that only runs after a payment, or while they want to buy: right now there is nothing to do. */
@@ -74,14 +90,15 @@ function resting(app, watch) {
     let amount = spec.unit === unit ? spec.amount : null;
     let target = spec.rules.target.on ? spec.rules.target.rate : null;
     const input = number("amount", amount, (v) => (amount = v), { unit: unit === "asset" ? spec.asset : spec.fiat, placeholder: app.t("anyAmount") });
-    const note = outlook(app, () => ({ spec, price: watch.view.price, week: watch.view.chart.week }), (rate) => wish(rate, true));
+    const note = outlook(app, () => prospects(app, watch), (rate) => wish(rate, true));
     const rate = number("target", target, (v) => wish(v), { unit: spec.fiat, placeholder: suggestion(watch) });
     const wish = (value, write) => {
       target = value;
       if (write) rate.querySelector("input").value = fmtRate(value).replaceAll(",", "");
       note.show(value);
     };
-    const go = () => app.send("/watch/ready", { id: watch.id, amount, unit, target }).then((ok) => ok && app.toast(app.t(sell ? "untilSold" : "untilBought")));
+    const go = () => submit(app, "/watch/ready", { id: watch.id, amount, unit, target }, app.t(sell ? "untilSold" : "untilBought"));
+    app.form = { id: watch.id, waiting: true, parts: [box] };
     box.replaceChildren(
       h(
         "form",
@@ -89,7 +106,7 @@ function resting(app, watch) {
         h("label", {}, app.t(sell ? "howMuchSell" : "howMuchBuy"), input),
         h("label", {}, app.t(sell ? "fromWhichSell" : "fromWhichBuy"), rate),
         note.el,
-        h("div", { class: "act" }, h("button", { class: "btn glow", type: "submit" }, app.t("startAlerts")), round("close", app.t("cancel"), () => app.render(true), { kind: "ghost" })),
+        h("div", { class: "act" }, h("button", { class: "btn glow", type: "submit" }, app.t("startAlerts")), round("close", app.t("cancel"), () => app.closeForm(), { kind: "ghost" })),
       ),
     );
     note.show(target);
@@ -124,22 +141,23 @@ function goal(app, watch) {
   const { spec, view } = watch;
   const { target } = spec.rules;
   const box = h("div", { class: "goalrow" });
-  const note = outlook(app, () => ({ spec, price: view.price, week: view.chart.week }), (rate) => showForm(rate));
+  const note = outlook(app, () => prospects(app, watch), (rate) => showForm(rate));
   const showForm = (start) => {
     let rate = typeof start === "number" ? start : (target.rate ?? (Number(suggestion(watch)) || null));
     const input = number("target", rate, (v) => ((rate = v), note.show(v)));
     const save = (on) => {
-      const next = structuredClone(spec);
+      const next = structuredClone(latest(app, watch).spec);
       next.rules.target = { ...next.rules.target, on, rate };
       if (!Object.values(next.rules).some((r) => r.on)) next.rules.peak.on = true;
-      app.send("/watch", { id: watch.id, spec: next }).then((ok) => ok && app.toast(on ? app.t("targetSaved", { rate: fmtRate(rate) }) : app.t("targetOff")));
+      submit(app, "/watch", { id: watch.id, spec: next }, on ? app.t("targetSaved", { rate: fmtRate(rate) }) : app.t("targetOff"));
     };
+    app.form = { id: watch.id, waiting: false, parts: [box, note.el] };
     const form = h(
       "form",
       { onsubmit: (e) => (e.preventDefault(), save(true)) },
       h("label", {}, app.t("tellMeAt"), input),
       h("button", { class: "btn glow", type: "submit" }, app.t("set")),
-      target.on ? round("trash", app.t("removeTarget"), () => save(false), { kind: "ghost" }) : round("close", app.t("cancel"), () => app.render(true), { kind: "ghost" }),
+      target.on ? round("trash", app.t("removeTarget"), () => save(false), { kind: "ghost" }) : round("close", app.t("cancel"), () => app.closeForm(), { kind: "ghost" }),
     );
     box.replaceChildren(form);
     note.show(rate);

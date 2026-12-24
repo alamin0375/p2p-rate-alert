@@ -288,9 +288,14 @@ export class Engine {
 
   /** Looks up a rate right now if we have none that is fresh, e.g. just after an alert was changed. */
   async refresh(watch) {
-    const row = this.one("SELECT id, spec, checked FROM series WHERE id = ?", watch.series);
-    if (row.checked < this.now() - 1.5 * TICK) await this.check([row], 5);
+    await this.refreshAll([watch], 5);
     return this.series(watch.series);
+  }
+
+  async refreshAll(watches, budget = 20) {
+    const ids = [...new Set(watches.map((w) => w.series))];
+    const old = ids.map((id) => this.one("SELECT id, spec, checked FROM series WHERE id = ?", id)).filter((row) => row.checked < this.now() - 1.5 * TICK);
+    if (old.length) await this.check(old, budget);
   }
 
   /** Offers for filters that are not saved yet. */

@@ -110,6 +110,11 @@ const OPEN = {
 
 const MINE = {
   "GET /api/state": (engine, { user }) => snapshot(engine, user),
+  /** Somebody looks at the app right now. Alerts that rest are otherwise only checked every few minutes. */
+  "POST /api/check": async (engine, { user }) => {
+    if (engine.allow(`check ${user.id}`, 6)) await engine.refreshAll(engine.watches(user.id).filter((w) => !w.paused));
+    return snapshot(engine, user);
+  },
   "GET /api/methods": async (engine, { url }) => {
     const fiat = url.searchParams.get("fiat") ?? "";
     if (!/^[A-Z]{3}$/.test(fiat)) throw new ApiError(400, "badRequest");

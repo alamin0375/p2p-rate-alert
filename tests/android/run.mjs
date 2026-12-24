@@ -30,7 +30,7 @@ mkdirSync(PICTURES, { recursive: true });
 
 let failed = 0;
 const check = (what, ok, more = "") => {
-  console.log(ok ? "PASS" : "FAIL", what, ok ? "" : more);
+  console.log(new Date().toISOString().slice(11, 19), ok ? "PASS" : "FAIL", what, ok ? "" : more);
   if (!ok) failed++;
 };
 /** What is on the screen, also outside of our app, as XML. Empty while something is still moving. */
@@ -53,12 +53,19 @@ process.on("uncaughtException", (e) => {
 });
 /** Waits for something to become true. */
 async function until(what, test, seconds = 30) {
+  const end = Date.now() + seconds * 1000 * PATIENCE;
   let last;
-  for (let i = 0; i < seconds * 2; i++) {
-    last = await test();
+  do {
+    try {
+      last = await test();
+    } catch (e) {
+      last = e.message; // a phone that is just starting does not always answer
+      await sleep(1000);
+      continue;
+    }
     if (last) return check(what, true) ?? last;
     await sleep(500);
-  }
+  } while (Date.now() < end);
   check(what, false, `${last}\n  on the screen: ${texts()}`);
   return null;
 }
@@ -151,7 +158,7 @@ picture("1-first-questions");
 await page.getByRole("button", { name: "bKash", exact: true }).click();
 await page.getByText(T.runsReadySell, { exact: true }).click();
 await button("welcomeGo").click();
-await until("Android asks whether it may notify", () => /"Allow"/.test(screen()));
+await until("Android asks whether it may notify", () => /"Allow"/i.test(screen()));
 picture("2-asks-for-notifications");
 tap("Allow");
 await until("it waits for a payment", () => page.locator(".hero").getByText(T.waitingSell).isVisible());
@@ -196,9 +203,11 @@ await until("then it is silent until the next payment", async () => JSON.parse(a
 check("and the alert is gone", !find("loud_bell"));
 shell("cmd statusbar collapse");
 market.rate = 135.4;
-look();
-await until("it goes on recording the rate", () => find("rate")?.title?.startsWith("135.40") || (look(), false), 60);
-check("without telling anything", !find("loud_bell"));
+await sleep(95e3 / PATIENCE); // an alert that rests only looks every 5 minutes, but opening the app has to show the rate of that moment
+await front();
+await until("opening the app shows the rate of this moment", async () => /135\.40/.test(await page.locator(".hero").innerText()));
+check("in the notification bar as well", find("rate")?.title?.startsWith("135.40 BDT"), find("rate")?.title);
+check("without any alert", !find("loud_bell"));
 
 // ---------------------------------------------------------------- Call me, widget, restart
 
@@ -235,25 +244,27 @@ picture("9-home-screen");
 adb("install", "-r", APK);
 await until("after an update it goes on by itself", () => shell(`dumpsys activity services ${APP}`).includes("CheckService"));
 market.rate = 134.2;
-look();
-await until("with everything it knew", () => find("rate")?.title?.startsWith("134.20 BDT") || (look(), false), 60);
+await front();
+page = await open();
+await button("refresh").click();
+await until("knows everything it knew, and asks Binance at once when someone presses refresh", async () => /134\.20[^]*Waiting/.test(await page.locator(".hero").innerText()));
 
 // ---------------------------------------------------------------- A phone on the table, and one that starts again
 
-await front();
-page = await open();
 await button("gotPaid").click();
 await button("startAlerts").click();
 await until("paid again", () => page.locator(".hero").getByText("500 USDT").isVisible());
 shell("input keyevent KEYCODE_HOME");
 // Asleep, not charging, and without the permission to ignore the battery saver: the worst case.
-shell(`cmd deviceidle whitelist -${APP}; dumpsys battery unplug; input keyevent KEYCODE_SLEEP; dumpsys deviceidle force-idle`);
+shell(`cmd deviceidle whitelist -${APP}; dumpsys battery unplug; input keyevent KEYCODE_SLEEP; dumpsys deviceidle enable all; dumpsys deviceidle force-idle deep`);
 await sleep(5000);
+const depth = () => shell("dumpsys deviceidle get deep").trim();
+check("the phone is in its deepest sleep", depth() === "IDLE", depth());
 const slept = Date.now();
 const looks = () => market.asked.filter((t, i, all) => t > slept && t - (all[i - 1] ?? 0) > 20000).map((t) => Math.round((t - slept) / 1000)); // one look can ask for several pages
 market.rate = 134.9;
 await until("it goes on checking while the phone sleeps", () => looks().length >= 2, 330);
-console.log(`  looked after ${looks().join(" and ")} seconds, phone: ${shell("dumpsys deviceidle get deep").trim()}`);
+console.log(`  looked after ${looks().join(" and ")} seconds, and the phone is still in: ${depth()}`);
 check("and the alert arrives", find("loud_bell")?.title === "Target reached: 134.90 BDT", JSON.stringify(notices()));
 shell("dumpsys deviceidle unforce; dumpsys battery reset; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard");
 
