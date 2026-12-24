@@ -2,35 +2,78 @@
 
 [বাংলায় পড়ুন](guide.bn.md) · [Back to the start page](../README.md)
 
-Not installed yet? Start with [the Chrome extension](../README.md#install-the-chrome-extension) or [your own Telegram bot](../README.md#alerts-day-and-night). Everything below works the same in both.
+Not installed yet? Start with [the Android app](../README.md#install-the-android-app), [the Chrome extension](../README.md#install-the-chrome-extension) or [your own Telegram bot](../README.md#alerts-day-and-night). Everything below works the same in all of them.
 
+- [The first four questions](#the-first-four-questions)
+- [Only after you get paid](#only-after-you-get-paid)
+- [Is my rate realistic?](#is-my-rate-realistic)
 - [The four screens](#the-four-screens)
 - [Which offers count](#which-offers-count)
 - [When it tells you](#when-it-tells-you)
+- [Quiet, important, or call me](#quiet-important-or-call-me)
 - [Good settings to start with](#good-settings-to-start-with)
-- [Important or quiet](#important-or-quiet)
+- [On your phone](#on-your-phone)
 - [In Telegram](#in-telegram)
 - [If the bot is yours](#if-the-bot-is-yours)
-- [Telegram and the extension together](#telegram-and-the-extension-together)
+- [Connect the app or the extension to a bot](#connect-the-app-or-the-extension-to-a-bot)
 - [Questions and answers](#questions-and-answers)
+
+## The first four questions
+
+When you open it for the first time, it asks:
+
+1. **What do you want to do?** Sell or buy, which coin, which currency.
+2. **Which payment methods do you use?** This matters most. An offer that pays by a method you don't have is worth nothing to you.
+3. **When should it tell you?** All the time, or only after you get paid. See below.
+4. **Is there a rate you are waiting for?** Leave it empty if not. You hear about new highs either way.
+
+You can change all of it later under **Alerts → Edit**.
+
+## Only after you get paid
+
+Most people don't have something to sell every day. With **Only after I get paid**, an alert has two states:
+
+- **Waiting for your next payment.** No alerts at all. But the rate is still recorded, so the highs, the lows, the chart and the best time of day are always up to date.
+- **Running.** You tap **I got paid** on the green card and enter how much you got and from which rate you want to sell. Both are optional. From then on, the alerts come.
+
+When you have sold, tap **I sold it**, in the app or right on the alert. It is silent again until the next payment.
+
+The amount is also a filter: only offers that accept it count. If you leave the amount empty, it stays as it was the last time.
+
+You can set this for each alert under **This alert runs**. For buying, the choice is called **Only when I want to buy**.
+
+## Is my rate realistic?
+
+Type the rate you want, and a note below the box tells you what to expect. It looks at the last 7 days and counts only offers that fit your filters, for example verified merchants only.
+
+| It says | It means |
+| --- | --- |
+| **Realistic** | The rate got there on at least half of the last days, or it is very close |
+| **Possible with some patience** | It got there on some days, or it was close |
+| **Not likely soon** | It is clearly above the best of these days |
+| **Not quite possible right now** | It is far above anything seen. Example: the rate is 133 and you want 137. |
+
+If your rate is out of reach, it suggests a number that the rate got to on at least half of the days. Tap it to use it. If you only count verified merchants, it also tells you what the rest of the market pays.
+
+In the first days there is no history yet, so it compares with the rate right now. Nobody can know the future: the note only says what was normal lately.
 
 ## The four screens
 
 **Rates** shows how things look right now:
 
-- **Best rate to sell** on the green card. This is the best offer that fits your filters. Click the pencil to change your target.
+- **Best rate to sell** on the green card. This is the best offer that fits your filters. Below it you see how good that is, for example "Better than 87% of the last 7 days". Tap the pencil to change your target.
 - **Highest** and **Lowest** of the last 24 hours. The small number in the box is how far the rate is from there now.
 - What your amount is worth at this moment, and whether that is more or less than a day ago.
 - **Best time to sell**: the time of day when the rate is usually best. It needs three full days of checks before it can tell.
 - **Rate over time** for 24 hours or 7 days. The small button next to it shows the numbers as a table.
-- **Offers that fit you**. Click one to open it on Binance.
+- **Offers that fit you**. Tap one to open it on Binance.
 - **Better-looking offers that don't count, and why**. Look here when Binance shows a better rate than the app.
 
 **Alerts** lists what the app watches for you. Every alert has its own filters and rules, and you can have up to 10. For example, one for selling with bKash and one for buying with a bank transfer. The switch pauses an alert without deleting it.
 
 **Updates** is the list of everything that happened, with the time and the offer.
 
-**Settings** has the sound, quiet hours, language, colours and a test button. If you use a bot, you also find the link for your friends here.
+**Settings** has the sound, quiet hours, language, colours and buttons to try the alerts. If you use a bot, you also find the link for your friends here.
 
 ## Which offers count
 
@@ -46,13 +89,13 @@ On Binance, the offer at the top is often one you can't use: the wrong payment m
 | **Orders in 30 days, at least** | Offers from traders with very few orders are often bait | 20 |
 | **Verified merchants only** | Merchants are checked more closely by Binance, but there are fewer of them | Off |
 
-While you change them, a line at the bottom shows the best rate with these filters.
+While you change them, a line at the bottom shows the best rate with these filters. Your chart and your highs stay when you change a filter: they move to the new level.
 
-To never see one trader again, click the block button next to their offer on the Rates screen. You can undo it in the filters of that alert.
+To never see one trader again, tap the block button next to their offer on the Rates screen. You can undo it in the filters of that alert.
 
 ## When it tells you
 
-There are four rules. You can turn each one on or off, change its numbers, and choose **Important** or **Quiet**. A number you leave empty is set automatically to fit the price. The sizes below are for a rate around 134 BDT.
+There are four rules. You can turn each one on or off, change its numbers, and choose how it reaches you. A number you leave empty is set automatically to fit the price. The sizes below are for a rate around 134 BDT.
 
 ### My target rate
 
@@ -75,7 +118,7 @@ After a high, the rate often turns quickly. When it is 0.30 below its last peak,
 
 ### Rate is not moving
 
-When the rate has stayed within 0.40 for 3 hours, you get a **quiet** note. For example, it stays between 133.44 and 133.76 and doesn't go up. This never goes to Telegram unless you switch it to **Important**.
+When the rate has stayed within 0.40 for 3 hours, you get a **quiet** note. For example, it stays between 133.44 and 133.76 and doesn't go up. This never goes to Telegram unless you choose another level for it.
 
 ### And one extra: an offer that stands out
 
@@ -87,48 +130,65 @@ So the app leaves such an offer out of the rate, the chart and the highs. If it 
 
 Everything works the other way round. The rules are then called **New lowest rate** and **Rising from the bottom**, and the target alert comes when the rate gets down to your number.
 
+## Quiet, important, or call me
+
+You choose this for every rule. At the start, everything is important, and only "not moving" is quiet.
+
+| | Quiet | Important | Call me |
+| --- | --- | --- | --- |
+| **Android app** | A notification without sound | A notification with the sound you chose | Rings until you look, even if the phone is on silent |
+| **Chrome extension** | A pop-up without sound | A pop-up with the sound you chose | The sound repeats until you click the pop-up, for up to a minute |
+| **Telegram bot** | A line in **Updates**, never a message. With **Quiet notes on this device**, also a small notification without sound. | A message | A message, and your Telegram rings |
+
+**To let Telegram ring,** send `/call` to the bot and follow the two steps. Bots can't call people themselves, so this uses CallMeBot, a free service that isn't ours. You allow it once. It gets your Telegram username and one sentence with the rate, nothing else. If the call doesn't come through, open Telegram's **Settings → Privacy and Security → Calls** and choose **Everybody**. It makes at most one call a minute.
+
+During **Quiet hours**, Telegram stays silent and sends you one summary afterwards. Pop-ups and notifications come without sound. Target alerts still come through, unless you switch that off too.
+
 ## Good settings to start with
 
 | You want | Do this |
 | --- | --- |
 | Only offers you can really use | Choose your payment methods and enter your usual amount. This matters more than anything else. |
+| Silence as long as you have nothing to sell | Choose **Only after I get paid** |
 | To hear about one price only | Set a target and turn off **New highest rate** and **Falling from the top** |
+| Never to miss your target | Choose **Call me** for it |
 | Fewer messages about new highs | Compare with 7 days instead of 24 hours, or enter `0.20` under **Again only if it's better by** |
 | To hear earlier that it falls | Enter `0.15` under **Tell me once it fell by** |
 | Fewer bad offers | Raise the completed orders to 95% and the orders in 30 days to 100 |
-| No messages at night | Turn on **Quiet hours** in Settings. Target alerts still come through, unless you switch that off too. |
+| No messages at night | Turn on **Quiet hours** in Settings |
 
-If you get no alerts at all, your filters may be too strict. Look at the line at the bottom while you edit: it says when no offer fits.
+If you get no alerts at all, the alert may be waiting for your next payment, or your filters are too strict. Look at the line at the bottom while you edit: it says when no offer fits.
 
-## Important or quiet
+## On your phone
 
-| Where you use it | Important | Quiet |
-| --- | --- | --- |
-| Telegram bot | A Telegram message | A line in **Updates**. If you turn on **Quiet notes on this device**, also a small notification without sound. |
-| Extension | A pop-up with the sound you chose | A pop-up without sound |
-| Both together | Telegram message and pop-up with sound | A pop-up without sound |
+**Android app.** It looks at the rate every 2 minutes, also while it is closed, and uses a few MB of data a day. While an alert waits for your next payment, it only looks every 5 minutes. In **Settings** you can change how often it looks, choose the sound, and tap **Put the rate on my home screen**.
 
-The number on the extension's icon turns yellow when there is something you haven't seen.
+Two permissions make it work: notifications, and working in the background. The app reminds you if one is missing. Some phones close apps to save power, for example Xiaomi, Oppo, Vivo and Realme. If alerts stop after a while, allow *Autostart* for the app in the phone's settings.
 
-During **Quiet hours**, Telegram stays silent and sends you one summary afterwards. Pop-ups come without sound.
+An app on a phone can only work while the phone is on and online. For alerts at any time, connect it to a [bot](#connect-the-app-or-the-extension-to-a-bot).
+
+**iPhone.** Use the Telegram bot. To have the app on your home screen, send `/app` to the bot, open the link in Safari, tap **Share**, then **Add to Home Screen**.
 
 ## In Telegram
 
-**Send a number**, like `134`, to set your target. That is all most people need.
+**Send a number**, like `134`, to set your target. The bot also tells you whether that is realistic.
 
 | Send | What you get |
 | --- | --- |
-| `/rate` | The best offers now |
-| `/alerts` | Your alerts, with buttons to pause them |
+| `/rate` | The best offers now, and how good the rate is |
+| `/paid 500` | You got 500 USDT: your alerts start. Add the rate you want if you like: `/paid 500 134.5` |
+| `/sold` | Sold: silent until your next payment |
+| `/alerts` | Your alerts, with buttons to start or pause them |
+| `/call` | Lets your Telegram ring |
 | `/pause` and `/resume` | Turns everything off and on |
 | `/app` | A link that opens your alerts in a browser. It works once, for 10 minutes. |
 | `/help` | A short overview |
 
-The **Rates** button next to the message field opens the app inside Telegram.
+You can also just write "paid 500" or "sold", in English or Bangla. The **Rates** button next to the message field opens the app inside Telegram.
 
-Each alert comes with buttons: **Open this offer**, **All offers**, **Quiet for 1 hour**, and after a target alert **Move target to …**, which sets the next target a little better.
+Each alert comes with buttons: **Open this offer**, **All offers**, **Quiet for 1 hour**, after a target alert **Move target to …**, which sets the next target a little better, and **I sold it** if the alert only runs after a payment.
 
-For quiet notes on your phone, send `/app`, open the link in your phone's browser and turn on **Quiet notes on this device** in Settings. On an iPhone, first add the page to your home screen and open it from there.
+For quiet notes on your phone, send `/app`, open the link in your phone's browser and turn on **Quiet notes on this device** in Settings.
 
 ## If the bot is yours
 
@@ -139,32 +199,40 @@ The first person who presses **Start** with the button from the setup page becom
 
 `/stats` shows the same numbers in the chat. Only the owner can use it.
 
-To give someone your exact settings, open **Alerts** and click the share button on an alert. The link contains the filters and rules, but not your amount, its name, or the traders you blocked. It works for 90 days.
+To give someone your exact settings, open **Alerts** and tap the share button on an alert. The link contains the filters and rules, but not your amount, its name, or the traders you blocked. It works for 90 days.
 
 The free Cloudflare plan is enough for you and dozens of friends. People with the same filters share one check. If there are very many different filters, the checks come a little less often by themselves, so you stay within the free plan.
 
 Please tell the people you invite that you run the server. You see their Telegram names, and their alerts are stored in your Cloudflare account.
 
-## Telegram and the extension together
+## Connect the app or the extension to a bot
 
-**With a bot that runs day and night:** in the extension, open **Settings**, enter the server's address under **Telegram, day and night** and click **Connect**. In Telegram, press **Start**, then **Yes, connect it**. Your alerts move to the server, and from then on you see the same ones everywhere. The address can be your own or a friend's.
+Open **Settings** in the app or the extension, enter the server's address under **Telegram, day and night** and press **Connect**. In Telegram, press **Start**, then **Yes, connect it**. Your alerts move to the server, and from then on you see the same ones everywhere. The address can be your own or a friend's.
 
-**Without a server:** in the extension's Settings, open **Telegram only while this browser runs**. Create a bot with [@BotFather](https://t.me/BotFather), send it any message, and paste its token there. It is quicker to set up, but silent when your computer is off.
+On the phone, important alerts then come through Telegram, so you don't get them twice. If you want them from the app as well, turn on **Important alerts from this app too**.
 
-**Disconnect** in Settings brings your alerts back into the browser.
+**Without a server,** the extension can also send alerts to Telegram while your browser runs. In its Settings, open **Telegram only while this browser runs**. Create a bot with [@BotFather](https://t.me/BotFather), send it any message, and paste its token there. It is quicker to set up, but silent when your computer is off.
+
+**Disconnect** in Settings brings your alerts back to the device.
 
 ## Questions and answers
 
 **Binance shows a better rate than the app. Why?**
-Binance puts promoted offers at the top and shows all payment methods and limits. On the Rates screen, open **Better-looking offers that don't count, and why**. Every offer there has its reason next to it.
+Binance puts promoted offers at the top and shows all payment methods and limits. On the Rates screen, look under **Better-looking offers that don't count, and why**. Every offer there has its reason next to it.
 
 **My target was 134 and Binance showed 134 for a moment, but I got no alert.**
-The app checks once a minute. An offer that comes and goes in between can't be seen. An offer far above all others must also still be there at the next check, because most of those are bait.
+The app looks every minute or two. An offer that comes and goes in between can't be seen. An offer far above all others must also still be there at the next check, because most of those are bait.
+
+**Can it notice by itself that I got paid?**
+No. For that it would need access to your account, and it never asks for one. One tap on **I got paid** is enough.
+
+**The phone app stopped telling me anything.**
+Open it. If it shows a reminder at the top, tap **Allow**. Then check *Autostart* and battery saving in the phone's settings. Try it with **Settings → Send an important alert**.
 
 **The extension is switched off, or it's gone.**
 Open `chrome://extensions` and turn on **Developer mode**. It has to stay on. If you moved, renamed or deleted the folder, click **Load unpacked** and choose it again. If Chrome asks whether it should turn off developer extensions, keep them on.
 
-**I don't get pop-ups.**
+**I don't get pop-ups on my computer.**
 Click **Send an important alert** in Settings. If nothing appears, allow notifications for your browser. On Windows: **Settings → System → Notifications**. On a Mac: **System Settings → Notifications**. Also check that "Do not disturb" or a focus mode is off.
 
 **The bot doesn't answer.**
@@ -180,7 +248,7 @@ Send `/revoke` to [@BotFather](https://t.me/BotFather), then open `https://<your
 No. It only reads public offers and has no access to any account. You open the offer and trade on Binance yourself.
 
 **Does it cost anything?**
-No. The extension is free, and so are a Telegram bot and the Cloudflare plan it uses.
+No. The app and the extension are free, and so are a Telegram bot, the Cloudflare plan it uses, and the calls.
 
 **How do I remove everything?**
-Extension: click **Remove** in `chrome://extensions` and delete the folder. As a user of a bot: click **Delete all my data** in Settings, then block the bot. As the owner: delete the Worker `p2p-rate-alert` in your Cloudflare dashboard and send `/deletebot` to @BotFather.
+Android app: uninstall it. Extension: click **Remove** in `chrome://extensions` and delete the folder. As a user of a bot: open **Settings** there, choose **Delete all my data**, then block the bot. As the owner: delete the Worker `p2p-rate-alert` in your Cloudflare dashboard and send `/deletebot` to @BotFather.
