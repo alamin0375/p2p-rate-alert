@@ -46,6 +46,8 @@ class Welcome extends Editor {
   }
 
   finish() {
+    const { phone } = this.app.host;
+    if (phone && !phone.state().notifications) phone.fix("notifications");
     clearTimeout(this.timer);
     this.app.first = null;
     this.app.savePrefs({ welcomed: true });

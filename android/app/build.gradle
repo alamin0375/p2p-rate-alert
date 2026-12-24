@@ -1,0 +1,64 @@
+// The Android app. It uses no libraries, only what every phone has.
+//
+//   ./gradlew assembleDebug      to try it
+//   ./gradlew assembleRelease    needs your own signing key, see below
+plugins {
+    id 'com.android.application' version '8.13.2'
+}
+
+def version = new groovy.json.JsonSlurper().parse(file('../../package.json')).version // 2.1.0
+def (major, minor, patch) = version.tokenize('.')*.toInteger()
+
+// The pages: the same files as in the extension, in the same folders.
+def webFolder = layout.buildDirectory.dir('web')
+def web = tasks.register('web', Sync) {
+    from(rootProject.file('..')) {
+        include 'app/**', 'device/**', 'shared/**', 'android/web/**', 'LICENSE'
+        exclude 'app/web/**', 'app/web.js', 'app/push.js', 'app/setup.js'
+    }
+    into webFolder
+}
+tasks.named('preBuild') { dependsOn web }
+
+android {
+    namespace 'io.github.alamin0375.p2pratealert'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'io.github.alamin0375.p2pratealert'
+        minSdk 26
+        targetSdk 36
+        versionName version
+        versionCode major * 10000 + minor * 100 + patch
+    }
+
+    sourceSets.main.assets.srcDirs = [webFolder]
+
+    // The key stays outside of this project. Whoever has it can publish updates in our name.
+    signingConfigs {
+        release {
+            if (System.getenv('ANDROID_KEY_FILE')) {
+                storeFile file(System.getenv('ANDROID_KEY_FILE'))
+                storePassword System.getenv('ANDROID_KEY_PASSWORD')
+                keyAlias 'p2p-rate-alert'
+                keyPassword System.getenv('ANDROID_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig System.getenv('ANDROID_KEY_FILE') ? signingConfigs.release : null
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    lint {
+        warningsAsErrors false
+        abortOnError true
+    }
+    dependenciesInfo {
+        includeInApk false
+    }
+}

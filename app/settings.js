@@ -55,13 +55,27 @@ function people(app, owner) {
   );
 }
 
-/** Sound and pop-ups for the extension, quiet notices for browsers and phones. */
+/** Sound and pop-ups for the extension and the phone app, quiet notices for browsers. */
 function device(app) {
   const { prefs } = app.host;
   const set = (patch) => {
     app.savePrefs(patch);
     app.render(true);
   };
+  const every = (choices) =>
+    !app.dayAndNight && field(app.t("every"), select(choices.map((n) => [n, n < 1 ? app.t("everyHalf") : fmtSpan(app.lang, n * 60e3)]), prefs.every, (every) => set({ every })));
+  const sound = field(app.t("sound"), select([...Object.keys(SOUNDS), "off"].map((s) => [s, app.t(`sound_${s}`)]), prefs.sound, (sound) => (set({ sound }), play(sound, prefs.volume))));
+  if (app.host.kind === "android") {
+    return card(
+      app.t("deviceTitle"),
+      toggle(app.t("background"), prefs.background, (background) => set({ background }), app.t("backgroundHint")),
+      app.dayAndNight && toggle(app.t("popups"), prefs.popups, (popups) => set({ popups }), app.t("popupsHint")),
+      h("div", { class: "grid" }, sound, every([1, 2, 5, 10, 15])),
+      toggle(app.t("alarm"), prefs.alarm, (alarm) => set({ alarm }), app.t("alarmHint")),
+      row(button(app.t("addWidget"), () => app.host.phone.addWidget(), { kind: "outline", lead: "plus" })),
+      h("p", {}, app.t("staysOn"), " ", link(app.t("staysOnHow"), "https://dontkillmyapp.com", { kind: "golink" })),
+    );
+  }
   if (app.host.kind === "extension") {
     const volume = h("input", { type: "range", min: 10, max: 100, step: 10, value: prefs.volume, onchange: (e) => (set({ volume: Number(e.target.value) }), play(prefs.sound, Number(e.target.value))) });
     return card(
@@ -70,10 +84,9 @@ function device(app) {
       h(
         "div",
         { class: "grid" },
-        field(app.t("sound"), select([...Object.keys(SOUNDS), "off"].map((s) => [s, app.t(`sound_${s}`)]), prefs.sound, (sound) => (set({ sound }), play(sound, prefs.volume)))),
+        sound,
         prefs.sound !== "off" && field(app.t("volume"), volume),
-        !app.dayAndNight &&
-          field(app.t("every"), select([0.5, 1, 2, 5].map((n) => [n, n < 1 ? app.t("everyHalf") : fmtSpan(app.lang, n * 60e3)]), prefs.every, (every) => set({ every }))),
+        every([0.5, 1, 2, 5]),
       ),
       toggle(app.t("sticky"), prefs.sticky, (sticky) => set({ sticky }), app.t("stickyHint")),
       toggle(app.t("badge"), prefs.badge, (badge) => set({ badge }), app.t("badgeHint")),

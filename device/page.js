@@ -49,7 +49,7 @@ export async function startPage({ store, send, prefs, ...place }) {
         timer = setTimeout(redraw, 150);
       });
     },
-    connection: (app) => (state.link ? connected(app, state) : [offerServer(app, state), ownBot(app, state)]),
+    connection: (app) => (state.link ? connected(app, state) : [offerServer(app, state), place.kind === "extension" && ownBot(app, state)]),
     get update() {
       const latest = state.version?.latest;
       return isNewer(latest, VERSION) ? latest : null;

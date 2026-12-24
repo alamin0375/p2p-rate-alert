@@ -19,7 +19,7 @@ for (const [name, { en, bn }] of Object.entries({ screens: TEXTS, messages: WORD
   });
 }
 
-const code = [...readdirSync(new URL("app/", root)).filter((f) => f.endsWith(".js") && f !== "texts.js").map((f) => `app/${f}`), "device/page.js"].map(read).join("\n");
+const code = [...readdirSync(new URL("app/", root)).filter((f) => f.endsWith(".js") && f !== "texts.js").map((f) => `app/${f}`), "device/page.js", "android/web/engine.js"].map(read).join("\n");
 
 test("every text used on a screen exists", () => {
   const used = [...code.matchAll(/\b(?:t|rich)\("(\w+)"/g)].map((m) => m[1]);
@@ -31,7 +31,7 @@ test("every text used on a screen exists", () => {
 
 test("no text is left over", () => {
   const built = /^(nav_|skip_|error_|color_|sound_)|(Sell|Buy)$/; // put together from parts in the code
-  for (const key of Object.keys(TEXTS.en)) if (!built.test(key)) assert.ok(code.includes(`"${key}"`), key);
+  for (const key of Object.keys(TEXTS.en)) if (!built.test(key)) assert.ok(code.includes(`"${key.replace("_phone", "")}"`), key);
 });
 
 test("every problem the server or the extension can report has words", () => {

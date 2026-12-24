@@ -27,8 +27,17 @@ export function home(app) {
       round("filter", app.t("editFilters"), () => edit(app, watch)),
     ),
     view.error && app.banner(app.t("binanceDown")),
+    app.host.phone && permissions(app),
     h("div", { class: "home" }, hero(app, watch), extremes(app, watch), money(app, watch), history(app, watch), bestTime(app, watch), offers(app, watch)),
   ];
+}
+
+/** On a phone, alerts only arrive if the person allows it. */
+function permissions(app) {
+  const { notifications, battery } = app.host.phone.state();
+  const missing = !notifications ? "needNotifications" : !battery && app.host.prefs.background && !app.dayAndNight ? "needBattery" : null;
+  if (!missing) return null;
+  return h("div", { class: "banner ask" }, icon("bell"), h("span", {}, app.t(missing)), button(app.t("allow"), () => app.host.phone.fix(missing === "needBattery" ? "battery" : "notifications"), { kind: "small primary" }));
 }
 
 // ---------------------------------------------------------------- Best rate and target

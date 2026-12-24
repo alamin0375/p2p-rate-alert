@@ -1,7 +1,7 @@
 // The app shell: menu, header, and keeping the screens up to date.
 // The same screens run in the extension, in Telegram and in any browser. What differs
 // between them is in `host`:
-//   kind       "extension", "telegram" or "web"
+//   kind       "extension", "android", "telegram" or "web"
 //   api        (method, path, body) => Promise of the answer
 //   prefs      look and sound of this device, saved with savePrefs(patch)
 //   openUrl    opens a link the way this place wants it
@@ -66,10 +66,14 @@ export class App {
   }
 
   t(key, vars) {
-    return say(this.lang, key, vars);
+    return say(this.lang, this.variant(key), vars);
   }
   rich(key, vars) {
-    return rich(this.lang, key, vars);
+    return rich(this.lang, this.variant(key), vars);
+  }
+  /** The phone app has its own words for a few things, like "this phone" instead of "this computer". */
+  variant(key) {
+    return this.host.kind === "android" && raw("en", `${key}_phone`) !== `${key}_phone` ? `${key}_phone` : key;
   }
   /** What to tell people when something did not work. */
   explain(error) {

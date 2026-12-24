@@ -5,13 +5,14 @@
 //   start           the first guesses for a new user: { lang, zone, fiat }
 //   fetch           for requests to Binance and Telegram, never with cookies
 //   every(minutes)  asks for check() to be called this often
-//   notify(notice)  shows { id, loud, calm, goal, title, lines, buttons: [{ key, title, url }] }
+//   notify(notice)  shows { id, loud, calm, goal, title, lines, url, buttons: [{ key, title, url }] }
 //   showRate(now)   keeps the rate visible, on the icon or the home screen
 //   open(url)       opens a web page
 //   openApp(tab)    opens the app
 //   ready           optional: a promise to wait for before anything else
 //   prefs           optional: other first settings than DEFAULT_PREFS
 //   quietAlways     optional: show quiet notes even if a server is connected and pop-ups are off
+//   linkedEvery     optional: (prefs) => minutes between looks at the server, normally 2
 import { HOUR, RULE_OF, heldUntil } from "../shared/core.js";
 import { describe } from "../shared/alerts.js";
 import { marketUrl, offerUrl } from "../shared/market.js";
@@ -49,7 +50,8 @@ export class Keeper {
 
   async plan() {
     const { link } = await this.store.get("link");
-    await this.place.every(link ? 2 : (await this.prefs()).every);
+    const prefs = await this.prefs();
+    await this.place.every(link ? (this.place.linkedEvery?.(prefs) ?? 2) : prefs.every);
   }
 
   async check(online = true) {
@@ -71,7 +73,7 @@ export class Keeper {
     if (!version || version === latest) return;
     const { lang } = (await this.state()).me;
     await this.place.notify({
-      id: "quiet|update", loud: false, calm: true, goal: false, title: t(lang, "alertUpdate", { version }), lines: [t(lang, "lineUpdate")], buttons: [], prefs: await this.prefs(),
+      id: "quiet|update", loud: false, calm: true, goal: false, title: t(lang, "alertUpdate", { version }), lines: [t(lang, "lineUpdate")], url: null, buttons: [], prefs: await this.prefs(),
     });
   }
 
@@ -122,6 +124,7 @@ export class Keeper {
       goal: entry.events?.some((e) => RULE_OF[e.kind] === "target") ?? false,
       title,
       lines: [...lines, ...offer],
+      url: entry.offer ? offerUrl(entry.offer) : null,
       buttons,
       prefs: await this.prefs(),
     });
@@ -149,13 +152,21 @@ export class Keeper {
     else this.place.openApp("updates");
   }
 
-  /** Someone pressed one of its buttons. */
+  /** Someone pressed one of its buttons. Returns what to say about it, if anything. */
   async press(id, key) {
     const entry = await this.entryOf(id);
-    if (!entry) return;
-    if (key === "market") this.place.open(marketUrl(entry.pair));
-    else if (key === "done") await this.api("POST", "/watch/done", { id: entry.watch });
-    else await this.api("POST", "/watch/snooze", { id: entry.watch, ms: HOUR });
+    if (!entry) return null;
+    const { lang } = (await this.state()).me;
+    if (key === "market") {
+      this.place.open(marketUrl(entry.pair));
+      return null;
+    }
+    if (key === "done") {
+      await this.api("POST", "/watch/done", { id: entry.watch });
+      return t(lang, entry.pair.side === "SELL" ? "botRestSell" : "botRestBuy");
+    }
+    await this.api("POST", "/watch/snooze", { id: entry.watch, ms: HOUR });
+    return t(lang, "botSnoozed");
   }
 
   /** Only without a server: the user's own bot, for as long as this device checks. */
