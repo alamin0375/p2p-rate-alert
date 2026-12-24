@@ -4,6 +4,7 @@ import { isStandard } from "../shared/core.js";
 import { Editor } from "./editor.js";
 import { button, card, number } from "./controls.js";
 import { h } from "./dom.js";
+import { outlook } from "./outlook.js";
 
 /** True until the first questions are answered or skipped, or the alert was changed in any other way. */
 export const isNew = ({ snap, host }) => !host.prefs.welcomed && snap.watches.length === 1 && isStandard(snap.watches[0].spec);
@@ -18,8 +19,17 @@ class Welcome extends Editor {
   build() {
     const { target } = this.spec.rules;
     const { price } = this.watch.view;
-    const goal = number("target", null, (rate) => Object.assign(target, { rate, on: rate !== null }), { unit: this.spec.fiat, placeholder: price ? fmtRate(price) : "" });
-    goal.querySelector("input").setAttribute("aria-label", this.t("welcomeTarget"));
+    const wish = (rate) => {
+      Object.assign(target, { rate, on: rate !== null });
+      this.note.show(rate);
+    };
+    const goal = number("target", null, wish, { unit: this.spec.fiat, placeholder: price ? fmtRate(price) : "" });
+    const input = goal.querySelector("input");
+    input.setAttribute("aria-label", this.t("welcomeTarget"));
+    this.note = outlook(this.app, () => this.look(), (rate) => {
+      input.value = fmtRate(rate).replaceAll(",", "");
+      wish(Number(input.value));
+    });
     this.goalHint = h("small", {});
     this.drawRuns();
     return [
@@ -27,8 +37,8 @@ class Welcome extends Editor {
       card(this.t("welcomeSide"), this.market()),
       card(this.t("welcomePay"), this.pays),
       card(this.t("welcomeWhen"), this.runs),
-      card(this.t("welcomeTarget"), goal, this.goalHint),
-      this.look,
+      card(this.t("welcomeTarget"), goal, this.note.el, this.goalHint),
+      this.preview,
       h("div", { class: "actions" }, h("button", { class: "btn primary", type: "submit" }, this.t("welcomeGo")), button(this.t("welcomeSkip"), () => this.finish(), { kind: "outline" })),
     ];
   }

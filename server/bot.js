@@ -1,17 +1,18 @@
 // The Telegram conversation. Works on its own by just sending a rate, so people
 // you share the bot with never have to open the app.
-import { HOUR, MAX_WATCHES, SpecError, auto, viewOf } from "../shared/core.js";
-import { fmtGap, fmtMoney, fmtRate, fmtSpan, partOfDay, rankText, ruleTexts, targetFrom, watchTitle, worth } from "../shared/alerts.js";
+import { HOUR, MAX_WATCHES, SpecError, auto, chanceOf, viewOf } from "../shared/core.js";
+import { chanceText, fmtGap, fmtMoney, fmtRate, fmtSpan, partOfDay, rankText, ruleTexts, targetFrom, watchTitle, worth } from "../shared/alerts.js";
 import { marketUrl, offerUrl } from "../shared/market.js";
 import { t } from "../shared/words.js";
 import { ApiError } from "./engine.js";
+import { ALLOW } from "./calls.js";
 import { randomCode, sha256 } from "./crypto.js";
 import { appButton, doneText, message } from "../shared/messages.js";
 import { esc } from "../shared/telegram.js";
 
 const CODE_LIFE = 10 * 60e3;
 const SHARE_LIFE = 90 * 24 * HOUR;
-const COMMANDS = ["rate", "paid", "sold", "alerts", "pause", "resume", "app", "help"];
+const COMMANDS = ["rate", "paid", "sold", "alerts", "call", "pause", "resume", "app", "help"];
 
 /** Connects a bot to this server: where to deliver messages, the menu, the app button. */
 export async function setUpBot(engine, token, url) {
@@ -164,13 +165,34 @@ const readyText = (lang, { side }) => t(lang, side === "SELL" ? "btnPaid" : "btn
 
 const digits = (text) => text.replace(/[০-৯]/g, (d) => d.charCodeAt(0) - 0x9e6);
 
-/** "500", "paid 500 usdt" or "60,000 taka" as { amount, unit }, or {} without a number: then it is the same as last time. */
+/**
+ * "500", "paid 500 usdt" or "60,000 taka" as { amount, unit }, or {} without a number: then it is the same
+ * as last time. A second number is the rate they want: "500 134.5".
+ */
 export function readAmount(text, { fiat }) {
-  const [, number, unit = ""] = digits(text).match(/(\d[\d,]*(?:\.\d+)?)\s*([^\s\d.,]*)/) ?? [];
-  const amount = Number(number?.replaceAll(",", ""));
-  if (!(amount > 0 && amount <= 1e12)) return {};
-  const money = unit.toUpperCase() === fiat || (fiat === "BDT" && /^(taka|tk|টাকা)$/i.test(unit));
-  return { amount, unit: money ? "fiat" : "asset" };
+  const [first, second] = [...digits(text).matchAll(/(\d[\d,]*(?:\.\d+)?)\s*([^\s\d.,]*)/g)].map(([, n, unit]) => [Number(n.replaceAll(",", "")), unit]);
+  if (!(first?.[0] > 0 && first[0] <= 1e12)) return {};
+  const money = first[1].toUpperCase() === fiat || (fiat === "BDT" && /^(taka|tk|টাকা)$/i.test(first[1]));
+  return { amount: first[0], unit: money ? "fiat" : "asset", ...(second?.[0] > 0 && { target: second[0] }) };
+}
+
+/** The other way round, for the buttons that ask for something first. */
+const given = ([amount, unit, target]) => (amount ? { amount: Number(amount), unit, ...(target && { target: Number(target) }) } : {});
+
+/** Nobody can mean a rate this far from the market. */
+const isFar = (rate, price) => Boolean(price) && (rate > price * 1.3 || rate < price * 0.7);
+
+/** Is this target realistic, and if not, which one would be? */
+function outlook(engine, user, { id, spec }, series, rate) {
+  const { lang, zone } = user.profile;
+  const { price, chart } = viewOf(spec, series, zone, engine.now());
+  const chance = chanceOf({ price, week: chart.week }, spec.side, rate, engine.now());
+  if (!chance || chance.level === "there") return { lines: [], buttons: [] };
+  const better = chance.try && fmtRate(chance.try);
+  return {
+    lines: ["", chanceText(lang, chance, price), ...(better ? [t(lang, "chanceTry", { rate: better })] : [])],
+    buttons: better ? [{ text: t(lang, "btnRaise", { rate: better }), callback_data: `tgt:${id}:${better.replaceAll(",", "")}` }] : [],
+  };
 }
 
 const askWhich = (engine, user, watches, data) =>
@@ -184,9 +206,9 @@ const askWhen = (engine, user, then) =>
 async function paid(engine, user, text) {
   const mine = engine.watches(user.id).filter((w) => w.spec.when === "ready");
   const watches = mine.some((w) => w.waiting) ? mine.filter((w) => w.waiting) : mine;
-  const given = (w) => Object.values(readAmount(text, w?.spec ?? engine.defaultSpec())).join(":");
-  if (!watches.length) return askWhen(engine, user, `paid:${given()}`);
-  if (watches.length > 1) return askWhich(engine, user, watches, (w) => `paid:${w.id}:${given(w)}`);
+  const said = (w) => Object.values(readAmount(text, w?.spec ?? engine.defaultSpec())).join(":");
+  if (!watches.length) return askWhen(engine, user, `paid:${said()}`);
+  if (watches.length > 1) return askWhich(engine, user, watches, (w) => `paid:${w.id}:${said(w)}`);
   return begin(engine, user, watches[0], readAmount(text, watches[0].spec));
 }
 
@@ -199,16 +221,23 @@ async function sold(engine, user) {
 }
 
 /** The alert starts, and they hear at once how things look. */
-async function begin(engine, user, { id }, given) {
+async function begin(engine, user, { id, series: known }, { target, ...rest }) {
   const { lang } = user.profile;
-  engine.setReady(user.id, id, given);
+  const far = target && isFar(target, engine.series(known).offers?.[0]?.price);
+  engine.setReady(user.id, id, { ...rest, ...(target && !far && { target }) });
   const watch = engine.watch(user.id, id);
   const series = await engine.refresh(watch);
   const { spec } = watch;
-  const value = worth(spec, series.offers?.[0]?.price);
-  const lines = [...(value ? [`<b>${value.text}</b>`] : []), ...overview(engine, user, watch, series), "", t(lang, spec.side === "SELL" ? "botOnSell" : "botOnBuy")];
-  if (!given.amount && spec.side === "SELL") lines.push(t(lang, "botAmountSell"));
-  await engine.say(user.id, message(lines.join("\n"), [[{ text: doneText(lang, spec), callback_data: `done:${id}` }, appButton(lang, engine.bot.url)]]));
+  const price = series.offers?.[0]?.price;
+  const value = worth(spec, price);
+  const goal = spec.rules.target;
+  const { lines: hint, buttons } = goal.on ? outlook(engine, user, watch, series, goal.rate) : { lines: [], buttons: [] };
+  const lines = [...(value ? [`<b>${value.text}</b>`] : []), ...overview(engine, user, watch, series), ""];
+  if (goal.on) lines.push(t(lang, "botTargetIs", { rate: fmtRate(goal.rate), fiat: spec.fiat }), ...hint.slice(1));
+  else lines.push(t(lang, spec.side === "SELL" ? "botWhichRateSell" : "botWhichRateBuy", { example: example(spec, price) }));
+  lines.push("", t(lang, spec.side === "SELL" ? "botOnSell" : "botOnBuy"));
+  if (!rest.amount && spec.side === "SELL") lines.push(t(lang, "botAmountSell"));
+  await engine.say(user.id, message(lines.join("\n"), [buttons, [{ text: doneText(lang, spec), callback_data: `done:${id}` }, appButton(lang, engine.bot.url)]]));
   await engine.flush();
 }
 
@@ -238,8 +267,9 @@ export function readRate(text) {
 
 async function setTarget(engine, user, watch, rate) {
   const { lang } = user.profile;
-  const price = (await engine.refresh(watch)).offers?.[0]?.price;
-  if (price && (rate > price * 1.3 || rate < price * 0.7)) {
+  const series = await engine.refresh(watch);
+  const price = series.offers?.[0]?.price;
+  if (isFar(rate, price)) {
     const far = t(lang, "botTargetFar", { target: fmtRate(rate), rate: fmtRate(price) });
     const hint = watch.spec.when === "ready" && watch.spec.side === "SELL" ? `\n${t(lang, "botPaidHint", { amount: rate })}` : "";
     return engine.say(user.id, message(far + hint));
@@ -254,7 +284,8 @@ async function setTarget(engine, user, watch, rate) {
     t(lang, "botTargetFrom", { from: fmtRate(targetFrom(spec)) }),
   ];
   if (price) lines.push(gap > 0 ? t(lang, "botTargetLeft", { rate: fmtRate(price), gap: fmtGap(gap, price) }) : t(lang, "botTargetThere", { rate: fmtRate(price) }));
-  await engine.say(user.id, message(lines.join("\n"), [[{ text: t(lang, "btnNoTarget"), callback_data: `untgt:${watch.id}` }, appButton(lang, engine.bot.url)]]));
+  const { lines: hint, buttons } = outlook(engine, user, { id: watch.id, spec }, series, rate);
+  await engine.say(user.id, message([...lines, ...hint].join("\n"), [buttons, [{ text: t(lang, "btnNoTarget"), callback_data: `untgt:${watch.id}` }, appButton(lang, engine.bot.url)]]));
 }
 
 function removeTarget(engine, user, watch) {
@@ -264,9 +295,33 @@ function removeTarget(engine, user, watch) {
   engine.saveWatch(user.id, { id: watch.id, spec });
 }
 
+// ---------------------------------------------------------------- Calls
+
+/** Explains what makes their Telegram ring, and who does it. */
+function explainCalls(engine, user, { username }) {
+  const { lang } = user.profile;
+  if (!username) return engine.say(user.id, message(t(lang, "botCallNoName")));
+  const rows = [[{ text: t(lang, "btnOpenCallMe"), url: ALLOW }], [{ text: t(lang, "btnCallNow"), callback_data: "ring" }], user.calls ? [{ text: t(lang, "btnNoCalls"), callback_data: "noring" }] : []];
+  return engine.say(user.id, message(t(lang, "botCallHow", { username: esc(username) }), rows));
+}
+
+/** Switches calls on, for the target first of all, and rings once to try it. */
+async function startCalls(engine, user, { username }) {
+  const { lang } = user.profile;
+  if (!username) return engine.say(user.id, message(t(lang, "botCallNoName")));
+  if (!engine.allow(`ring ${user.id}`, 1)) return engine.say(user.id, message(t(lang, "callFailed")));
+  engine.setCalls(user.id, true, username);
+  for (const { id, spec } of engine.watches(user.id)) {
+    if (Object.values(spec.rules).some((rule) => rule.call)) continue;
+    engine.saveWatch(user.id, { id, spec: { ...spec, rules: { ...spec.rules, target: { ...spec.rules.target, loud: true, call: true } } } });
+  }
+  await engine.say(user.id, message(t(lang, "botCallRings")));
+  engine.call(user.id, user.profile, { t: engine.now(), kind: "test", loud: true, call: true });
+}
+
 // ---------------------------------------------------------------- Messages from people
 
-async function start(engine, user, payload) {
+async function start(engine, user, payload, from) {
   const { lang } = user.profile;
   const [kind, code] = [payload.split("_", 1)[0], payload.slice(payload.indexOf("_") + 1)];
 
@@ -287,6 +342,7 @@ async function start(engine, user, payload) {
       message(esc(t(lang, "botLinkAsk")), [[{ text: t(lang, "btnYesLink"), callback_data: `link:${code}` }, { text: t(lang, "btnNoLink"), callback_data: "nolink" }]]),
     );
   }
+  if (payload === "call" && engine.watches(user.id).length) return explainCalls(engine, user, from);
   let watches = engine.watches(user.id);
   if (kind === "use") {
     const spec = useCode(engine, "share", code, true);
@@ -323,7 +379,7 @@ async function onMessage(engine, { chat, from, text = "" }) {
   const { lang } = user.profile;
   const [, typed, more = ""] = text.match(/^\/(\w+)(?:@\w+)?(?:\s+(.*))?$/s) ?? [];
   const command = typed ?? (saysPaid(text) ? "paid" : saysSold(text) ? "sold" : undefined);
-  if (command === "start" || user.status === "gone") return start(engine, user, more.trim());
+  if (command === "start" || user.status === "gone") return start(engine, user, more.trim(), from);
   if (user.status !== "ok") return waiting(engine, user);
 
   const watches = engine.watches(user.id);
@@ -335,6 +391,8 @@ async function onMessage(engine, { chat, from, text = "" }) {
       return paid(engine, user, typed ? more : text);
     case "sold":
       return sold(engine, user);
+    case "call":
+      return explainCalls(engine, user, from);
     case "alerts":
       return engine.say(user.id, alertList(engine, user));
     case "pause":
@@ -386,7 +444,7 @@ export async function decide(engine, id, allowed) {
   const guest = engine.user(id);
   if (!guest || engine.isOwner(id)) return null;
   engine.setStatus(id, allowed ? "ok" : "blocked");
-  if (allowed) await start(engine, { ...guest, status: "ok" }, "");
+  if (allowed) await start(engine, { ...guest, status: "ok" }, "", guest);
   return guest;
 }
 
@@ -400,7 +458,8 @@ async function onButton(engine, { id, from, data = "", message: shown }) {
   const { lang } = user.profile;
   const replace = (content) =>
     shown && telegram.call("editMessageText", { chat_id: from.id, message_id: shown.message_id, ...content }).catch(() => {});
-  const [action, arg, extra, unit] = data.split(":");
+  const [action, arg, ...more] = data.split(":");
+  const [extra] = more;
   const watch = () => engine.watch(user.id, Number(arg));
 
   try {
@@ -413,16 +472,22 @@ async function onButton(engine, { id, from, data = "", message: shown }) {
         return await Promise.all([answer(), replace(message(t(lang, "botTargetOff"), [[appButton(lang, engine.bot.url)]]))]);
       case "paid":
         await answer();
-        return await begin(engine, user, watch(), extra ? { amount: Number(extra), unit } : {});
+        return await begin(engine, user, watch(), given(more));
       case "done":
         await answer();
         return await rest(engine, user, watch());
       case "only": { // from now on only after a payment
         await answer();
         const mine = engine.watches(user.id).filter((w) => w.spec.side === "SELL");
-        for (const w of mine) await (arg === "paid" ? begin(engine, user, w, extra ? { amount: Number(extra), unit } : {}) : rest(engine, user, w));
+        for (const w of mine) await (arg === "paid" ? begin(engine, user, w, given(more)) : rest(engine, user, w));
         return;
       }
+      case "ring":
+        await answer();
+        return await startCalls(engine, user, from);
+      case "noring":
+        engine.setCalls(user.id, false);
+        return await Promise.all([answer(), replace(message(t(lang, "botCallOff")))]);
       case "always":
         return await Promise.all([answer(), replace(message(t(lang, "botAlways")))]);
       case "snz":

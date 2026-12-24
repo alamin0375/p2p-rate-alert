@@ -27,13 +27,13 @@ const keeper = new Keeper({
   openApp: (tab) => phone.openApp(tab),
 });
 
-function notify({ id, loud, calm, goal, title, lines, url, buttons, prefs: { sound, alarm } }) {
+function notify({ id, loud, calm, call, title, lines, url, buttons, prefs: { sound } }) {
   const [kind, watch] = id.split("|");
   phone.show(
     JSON.stringify({
       id,
       place: `${kind}|${watch}`, // a new one takes the place of the older one from the same alert
-      channel: !loud || calm ? "quiet" : goal && alarm ? "alarm" : `loud_${sound}`,
+      channel: !loud || calm ? "quiet" : call ? "call" : `loud_${sound}`,
       title,
       text: lines.join("\n"),
       url,
@@ -44,7 +44,7 @@ function notify({ id, loud, calm, goal, title, lines, url, buttons, prefs: { sou
 
 /** The rate in the notification bar and on the home screen. The names of the notifications come along, in the language of the app. */
 function showRate({ watch, me: { lang }, prefs: { sound } }) {
-  phone.channels(JSON.stringify({ rate: say(lang, "channelRate"), quiet: say(lang, "channelQuiet"), loud: say(lang, "channelLoud"), alarm: say(lang, "channelAlarm"), sound }));
+  phone.channels(JSON.stringify({ rate: say(lang, "channelRate"), quiet: say(lang, "channelQuiet"), loud: say(lang, "channelLoud"), call: say(lang, "channelCall"), sound }));
   const { spec, view, waiting } = watch ?? {};
   const price = view?.price;
   const range = view?.day ? `▲ ${fmtRate(view.day.hi)}  ▼ ${fmtRate(view.day.lo)}` : "";

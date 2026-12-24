@@ -53,5 +53,4 @@ export const PREFS = {
   every: 2, // kinder to the battery than every minute
   background: true,
   popups: false, // with a server, important alerts already arrive on this phone through Telegram
-  alarm: false, // ring like an alarm clock at the target
 };

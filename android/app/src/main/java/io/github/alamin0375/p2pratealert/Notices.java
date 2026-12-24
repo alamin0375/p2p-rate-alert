@@ -20,10 +20,10 @@ final class Notices {
 
     private static final String CHANNEL_RATE = "rate";
     private static final String CHANNEL_QUIET = "quiet";
-    private static final String CHANNEL_ALARM = "alarm";
+    private static final String CHANNEL_CALL = "call";
     private static final String LOUD = "loud_"; // plus the name of the sound, because Android ties a sound to its channel
 
-    /** `json` has the names in the person's language, and the sound they chose: { rate, quiet, loud, alarm, sound }. */
+    /** `json` has the names in the person's language, and the sound they chose: { rate, quiet, loud, call, sound }. */
     static void channels(Context context, String json) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         try {
@@ -35,15 +35,28 @@ final class Notices {
             create(context, CHANNEL_RATE, names.getString("rate"), NotificationManager.IMPORTANCE_LOW, null, 0);
             create(context, CHANNEL_QUIET, names.getString("quiet"), NotificationManager.IMPORTANCE_LOW, null, 0);
             create(context, loud, names.getString("loud"), NotificationManager.IMPORTANCE_HIGH, names.getString("sound"), AudioAttributes.USAGE_NOTIFICATION);
-            create(context, CHANNEL_ALARM, names.getString("alarm"), NotificationManager.IMPORTANCE_HIGH, "alarm", AudioAttributes.USAGE_ALARM);
+            create(context, CHANNEL_CALL, names.getString("call"), NotificationManager.IMPORTANCE_HIGH, "alarm", AudioAttributes.USAGE_ALARM);
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }
     }
 
+    /** The sounds of app/sounds.js, see scripts/sounds.mjs. 0 stands for no sound. */
+    private static int file(String sound) {
+        if (sound == null) return 0;
+        switch (sound) {
+            case "bell": return R.raw.bell;
+            case "coin": return R.raw.coin;
+            case "rise": return R.raw.rise;
+            case "knock": return R.raw.knock;
+            case "alarm": return R.raw.alarm;
+            default: return 0;
+        }
+    }
+
     private static void create(Context context, String id, String name, int importance, String sound, int usage) {
         NotificationChannel channel = new NotificationChannel(id, name, importance);
-        int file = sound == null || sound.equals("off") ? 0 : context.getResources().getIdentifier(sound, "raw", context.getPackageName());
+        int file = file(sound);
         if (file == 0) channel.setSound(null, null);
         else channel.setSound(Uri.parse("android.resource://" + context.getPackageName() + "/" + file), new AudioAttributes.Builder().setUsage(usage).build());
         channel.enableVibration(sound != null);
@@ -72,7 +85,7 @@ final class Notices {
                 builder.addAction(new Notification.Action.Builder(null, button.getString("title"), action).build());
             }
             Notification notification = builder.build();
-            if (channel.equals(CHANNEL_ALARM)) notification.flags |= Notification.FLAG_INSISTENT; // rings until someone looks
+            if (channel.equals(CHANNEL_CALL)) notification.flags |= Notification.FLAG_INSISTENT; // rings until someone looks
             context.getSystemService(NotificationManager.class).notify(place, ALERT, notification);
         } catch (JSONException e) {
             throw new IllegalStateException(e);

@@ -11,6 +11,7 @@ import { button, round } from "./controls.js";
 import { applyLook, isDark } from "./look.js";
 import { raw, rich, say } from "./texts.js";
 import { fmtMoney, fmtRate, fmtSpan } from "../shared/alerts.js";
+import { t } from "../shared/words.js";
 import { home } from "./home.js";
 import { alerts } from "./alerts.js";
 import { updates } from "./updates.js";
@@ -74,6 +75,10 @@ export class App {
   /** The phone app has its own words for a few things, like "this phone" instead of "this computer". */
   variant(key) {
     return this.host.kind === "android" && raw("en", `${key}_phone`) !== `${key}_phone` ? `${key}_phone` : key;
+  }
+  /** The same for texts that messages use too, see shared/words.js. */
+  say(key, vars) {
+    return t(this.lang, key, vars);
   }
   /** What to tell people when something did not work. */
   explain(error) {

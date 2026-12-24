@@ -3,6 +3,7 @@ import { fmtSpan } from "../shared/alerts.js";
 import { LANGS } from "../shared/words.js";
 import { button, card, choice, field, link, select, toggle } from "./controls.js";
 import { h, icon } from "./dom.js";
+import { callsUrl } from "./editor.js";
 import { COLORS } from "./prefs.js";
 import { SOUNDS, play } from "./sounds.js";
 import { PROJECT, VERSION } from "./version.js";
@@ -19,6 +20,7 @@ export function settings(app) {
       cloud && share(app, cloud),
       owner && people(app, owner),
       device(app),
+      cloud && calls(app, cloud),
       quietHours(app, me),
       look(app, me),
       tests(app),
@@ -71,7 +73,6 @@ function device(app) {
       toggle(app.t("background"), prefs.background, (background) => set({ background }), app.t("backgroundHint")),
       app.dayAndNight && toggle(app.t("popups"), prefs.popups, (popups) => set({ popups }), app.t("popupsHint")),
       h("div", { class: "grid" }, sound, every([1, 2, 5, 10, 15])),
-      toggle(app.t("alarm"), prefs.alarm, (alarm) => set({ alarm }), app.t("alarmHint")),
       row(button(app.t("addWidget"), () => app.host.phone.addWidget(), { kind: "outline", lead: "plus" })),
       h("p", {}, app.t("staysOn"), " ", link(app.t("staysOnHow"), "https://dontkillmyapp.com", { kind: "golink" })),
     );
@@ -103,6 +104,17 @@ function device(app) {
           app.render(true);
         }, app.t("pushQuietHint"))
       : h("p", {}, app.t("pushImpossible")),
+  );
+}
+
+/** Real calls, for people whose alerts come through a server. */
+function calls(app, cloud) {
+  return card(
+    app.t("callsTitle"),
+    h("p", {}, app.t("callsHint")),
+    cloud.calls
+      ? [h("p", {}, h("b", {}, app.t("callsOn", { username: cloud.username }))), row(button(app.t("callsStop"), () => app.send("/calls/stop"), { kind: "outline" }))]
+      : row(link(app.t("callsSetUp"), callsUrl(cloud), { kind: "btn outline" })),
   );
 }
 
@@ -139,8 +151,17 @@ function look(app, me) {
 }
 
 function tests(app) {
-  const test = (loud) => app.send("/test", { loud }).then((ok) => ok && app.toast(app.t(loud ? (app.dayAndNight ? "testLoudCloud" : "testLoudLocal") : "testQuiet")));
-  return card(app.t("testTitle"), h("p", {}, app.t("testHint")), row(button(app.t("testLoudButton"), () => test(true), { kind: "outline", lead: "bell" }), button(app.t("testQuietButton"), () => test(false), { kind: "outline", lead: "quiet" })));
+  const { cloud } = app.snap;
+  const test = (kind, body) => app.send("/test", body).then((ok) => ok && app.toast(app.t(kind)));
+  return card(
+    app.t("testTitle"),
+    h("p", {}, app.t("testHint")),
+    row(
+      button(app.t("testLoudButton"), () => test(cloud ? "testLoudCloud" : "testLoudLocal", { loud: true }), { kind: "outline", lead: "bell" }),
+      (!cloud || cloud.calls) && button(app.t("testCallButton"), () => test(cloud ? "testCallCloud" : "testCallLocal", { loud: true, call: true }), { kind: "outline", lead: "ring" }),
+      button(app.t("testQuietButton"), () => test("testQuiet", { loud: false }), { kind: "outline", lead: "quiet" }),
+    ),
+  );
 }
 
 function extension(app, cloud) {

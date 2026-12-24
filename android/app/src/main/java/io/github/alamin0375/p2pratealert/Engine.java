@@ -1,5 +1,6 @@
 package io.github.alamin0375.p2pratealert;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
@@ -16,6 +17,7 @@ import org.json.JSONObject;
  */
 final class Engine {
     private static final long PATIENCE = 90_000;
+    @SuppressLint("StaticFieldLeak") // only holds on to the app as a whole
     private static Engine instance;
 
     interface Done {
@@ -32,11 +34,6 @@ final class Engine {
 
     static Engine of(Context context) {
         if (instance == null) instance = new Engine(context.getApplicationContext());
-        return instance;
-    }
-
-    /** The engine, if it is running. */
-    static Engine running() {
         return instance;
     }
 

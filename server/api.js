@@ -67,6 +67,8 @@ async function snapshot(engine, user) {
       bot: engine.bot.name,
       link: botLink(engine),
       url: engine.bot.url,
+      calls: user.calls,
+      username: user.username,
       pushKey: (await engine.pushKeys()).publicKey,
       devices: engine.one("SELECT COUNT(*) AS n FROM push WHERE user = ?", user.id).n,
       browsers: engine.one("SELECT COUNT(*) AS n FROM sessions WHERE user = ?", user.id).n,
@@ -156,8 +158,12 @@ const MINE = {
   },
   "POST /api/test": async (engine, { user, body }) => {
     if (!engine.allow(`test ${user.id}`, 5)) throw new ApiError(429, "slowDown");
-    engine.notify(user.id, { t: engine.now(), kind: "test", loud: body.loud === true });
+    engine.notify(user.id, { t: engine.now(), kind: "test", loud: body.loud === true, call: body.loud === true && body.call === true });
     await engine.flush();
+    return snapshot(engine, engine.user(user.id));
+  },
+  "POST /api/calls/stop": (engine, { user }) => {
+    engine.setCalls(user.id, false);
     return snapshot(engine, engine.user(user.id));
   },
   "POST /api/push": (engine, { user, body }) => {

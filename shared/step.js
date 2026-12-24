@@ -48,7 +48,8 @@ export function applyOffers(series, { side, offers: all, skipped }, watches, now
         const entries = [[single.events, lone[0]], [rate.events, best]].flatMap(([events, offer]) =>
           [true, false].flatMap((loud) => {
             const list = events.filter((e) => watch.spec.rules[RULE_OF[e.kind]].loud === loud);
-            return list.length ? [entryFrom(watch, list, { offer, day, loud, now })] : [];
+            const call = loud && list.some((e) => watch.spec.rules[RULE_OF[e.kind]].call);
+            return list.length ? [entryFrom(watch, list, { offer, day, loud, call, now })] : [];
           }),
         );
         return { watch, state: single.state, entries };

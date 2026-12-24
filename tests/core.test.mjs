@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  DEFAULT_SPEC, HOUR, auto, bestHours, carryState, cleanSpec, emptyTrack, flatFor, pastOf, quietUntil, range, rankOf, record, runRules, seriesKey, viewOf, withPast, zoneOffset,
+  DEFAULT_SPEC, HOUR, auto, bestHours, carryState, chanceOf, cleanSpec, emptyTrack, flatFor, pastOf, quietUntil, range, rankOf, record, runRules, seriesKey, viewOf, withPast, zoneOffset,
 } from "../shared/core.js";
 
 const MIN = 60e3;
@@ -249,6 +249,25 @@ test("how good a rate is, compared with the last days", () => {
   assert.equal(rankOf({ hours: track.hours.slice(0, 20) }, "SELL", 133, now), null, "not before there is a day of data");
   const flat = run(spec(peak(0)), Array.from({ length: 30 }, (_, h) => [h * 60, 134]));
   assert.equal(rankOf(flat.track, "SELL", 134, T0 + 30 * HOUR).share, 0.5, "a rate that never moves is just average");
+});
+
+test("says whether a target is realistic", () => {
+  const now = T0;
+  const level = (price, goal, week, side = "SELL") => chanceOf({ price, week }, side, goal, now).level;
+  // Without a history: 134 when the rate is 133.32 needs patience, 137 when it is 133 is out of reach.
+  assert.deepEqual([133.2, 133.4, 134, 135, 137].map((goal) => level(133.32, goal, [])), ["there", "likely", "possible", "unlikely", "unreal"]);
+  assert.equal(level(133, 137, []), "unreal");
+  assert.equal(chanceOf({ price: null, week: [] }, "SELL", 134, now), null);
+
+  // A week in which the best of each day was 134.0, 134.1 ... 134.6, and the rate moves 0.5 a day.
+  const week = Array.from({ length: 168 }, (_, h) => [now - (h + 1) * HOUR, 133.5 + Math.floor(h / 24) / 10 + (h % 24 === 5 ? 0.5 : (h % 5) / 10)]);
+  const at = (goal) => chanceOf({ price: 133.6, week }, "SELL", goal, now);
+  assert.deepEqual([at(134.1).level, at(134.1).hit, at(134.1).days], ["likely", 6, 7]);
+  assert.deepEqual([at(134.5).level, at(134.5).hit], ["possible", 2]);
+  assert.deepEqual([at(135).level, at(135).hit, at(135).best], ["possible", 0, 134.6], "a little more than ever seen");
+  assert.deepEqual([at(135.8).level, at(137).level], ["unlikely", "unreal"]);
+  assert.equal(Number(at(137).try.toFixed(2)), 134.3, "and what it got to on at least half of the days");
+  assert.equal(level(133.6, 133.4, week.map(([t, v]) => [t, 267.2 - v]), "BUY"), "likely", "when buying, lower is better");
 });
 
 test("a screen gets everything it shows", () => {

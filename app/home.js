@@ -6,6 +6,7 @@ import { chartTable, dayChart, rateChart } from "./chart.js";
 import { button, choice, link, number, pill, round } from "./controls.js";
 import { h, icon } from "./dom.js";
 import { edit } from "./editor.js";
+import { outlook } from "./outlook.js";
 import { isNew, welcome } from "./welcome.js";
 
 export function home(app) {
@@ -71,17 +72,28 @@ function resting(app, watch) {
   const box = h("div", { class: "goalrow stack" });
   const showForm = () => {
     let amount = spec.unit === unit ? spec.amount : null;
+    let target = spec.rules.target.on ? spec.rules.target.rate : null;
     const input = number("amount", amount, (v) => (amount = v), { unit: unit === "asset" ? spec.asset : spec.fiat, placeholder: app.t("anyAmount") });
-    const go = () => app.send("/watch/ready", { id: watch.id, amount, unit }).then((ok) => ok && app.toast(app.t(sell ? "untilSold" : "untilBought")));
+    const note = outlook(app, () => ({ spec, price: watch.view.price, week: watch.view.chart.week }), (rate) => wish(rate, true));
+    const rate = number("target", target, (v) => wish(v), { unit: spec.fiat, placeholder: suggestion(watch) });
+    const wish = (value, write) => {
+      target = value;
+      if (write) rate.querySelector("input").value = fmtRate(value).replaceAll(",", "");
+      note.show(value);
+    };
+    const go = () => app.send("/watch/ready", { id: watch.id, amount, unit, target }).then((ok) => ok && app.toast(app.t(sell ? "untilSold" : "untilBought")));
     box.replaceChildren(
       h(
         "form",
         { onsubmit: (e) => (e.preventDefault(), go()) },
         h("label", {}, app.t(sell ? "howMuchSell" : "howMuchBuy"), input),
+        h("label", {}, app.t(sell ? "fromWhichSell" : "fromWhichBuy"), rate),
+        note.el,
         h("button", { class: "btn glow", type: "submit" }, app.t("startAlerts")),
         round("close", app.t("cancel"), () => app.render(true), { kind: "ghost" }),
       ),
     );
+    note.show(target);
     const field = input.querySelector("input");
     field.focus();
     field.select();
@@ -104,13 +116,19 @@ function busy(app, watch) {
   );
 }
 
+/** A target a little better than the current rate, as a first idea. */
+function suggestion({ spec, view: { price } }) {
+  return price ? fmtRate(price + (spec.side === "SELL" ? 1 : -1) * auto("drop", price)).replaceAll(",", "") : "";
+}
+
 function goal(app, watch) {
   const { spec, view } = watch;
   const { target } = spec.rules;
   const box = h("div", { class: "goalrow" });
-  const showForm = () => {
-    let rate = target.rate ?? (view.price ? Number((view.price + (spec.side === "SELL" ? 1 : -1) * auto("drop", view.price)).toFixed(view.price < 1 ? 6 : 2)) : null);
-    const input = number("target", rate, (v) => (rate = v));
+  const note = outlook(app, () => ({ spec, price: view.price, week: view.chart.week }), (rate) => showForm(rate));
+  const showForm = (start) => {
+    let rate = typeof start === "number" ? start : (target.rate ?? (Number(suggestion(watch)) || null));
+    const input = number("target", rate, (v) => ((rate = v), note.show(v)));
     const save = (on) => {
       const next = structuredClone(spec);
       next.rules.target = { ...next.rules.target, on, rate };
@@ -125,13 +143,14 @@ function goal(app, watch) {
       target.on ? round("trash", app.t("removeTarget"), () => save(false), { kind: "ghost" }) : round("close", app.t("cancel"), () => app.render(true), { kind: "ghost" }),
     );
     box.replaceChildren(form);
+    note.show(rate);
     const field = input.querySelector("input");
     field.focus();
     field.select();
   };
   if (!target.on) {
     box.append(button(app.t("setTarget"), showForm, { kind: "ghost", lead: "target" }));
-    return box;
+    return [box, note.el];
   }
   const gap = view.price && (spec.side === "SELL" ? target.rate - view.price : view.price - target.rate);
   const rate = h("b", {}, fmtRate(target.rate));
@@ -142,7 +161,8 @@ function goal(app, watch) {
         ? app.rich("targetReached", { target: rate })
         : app.rich("targetLeft", { target: rate, gap: h("b", {}, fmtGap(gap, view.price)) });
   box.append(h("p", {}, text), round("edit", app.t("changeTarget"), showForm, { kind: "ghost" }));
-  return box;
+  note.show(target.rate, true); // while it stands there, only if it is out of reach
+  return [box, note.el];
 }
 
 // ---------------------------------------------------------------- Highest, lowest, money

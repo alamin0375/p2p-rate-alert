@@ -38,7 +38,7 @@ async function every(periodInMinutes) {
 
 // ---------------------------------------------------------------- Pop-ups and sound
 
-async function notify({ id, calm, title, lines, buttons, prefs: { sound, volume, sticky } }) {
+async function notify({ id, calm, call, title, lines, buttons, prefs: { sound, volume, sticky } }) {
   // A new one replaces the older one from the same alert, and pops up again.
   const kind = id.split("|", 2).join("|");
   for (const old of Object.keys(await chrome.notifications.getAll())) if (old.startsWith(`${kind}|`)) await chrome.notifications.clear(old);
@@ -48,27 +48,35 @@ async function notify({ id, calm, title, lines, buttons, prefs: { sound, volume,
     title,
     message: lines.join("\n"),
     priority: calm ? 0 : 2,
-    requireInteraction: !calm && sticky,
+    requireInteraction: !calm && (sticky || call),
     silent: true, // the sound you chose is played by playSound
     ...(buttons.length && { buttons: buttons.map((b) => ({ title: b.title })) }),
   });
-  if (!calm && sound !== "off") await playSound(sound, volume);
+  if (call) await playSound("alarm", volume, id);
+  else if (!calm && sound !== "off") await playSound(sound, volume);
 }
 
+/** However a pop-up goes away, someone has seen it. */
+const hushed = (id) => chrome.runtime.sendMessage({ hush: id }).catch(() => {}); // no page there: nothing rings
+chrome.notifications.onClosed.addListener(hushed);
+
 chrome.notifications.onClicked.addListener((id) => {
+  hushed(id);
   chrome.notifications.clear(id);
   run(keeper.click(id));
 });
 
 chrome.notifications.onButtonClicked.addListener((id, index) => {
+  hushed(id);
   chrome.notifications.clear(id);
   run(keeper.press(id, id.split("|")[3 + index]));
 });
 
 let lastSound = 0;
 let opening;
-async function playSound(sound, volume) {
-  if (Date.now() - lastSound < 2000) return; // several alerts at once need only one sound
+/** `ring` is the pop-up it belongs to, if the sound has to go on until someone looks. */
+async function playSound(sound, volume, ring) {
+  if (!ring && Date.now() - lastSound < 2000) return; // several alerts at once need only one sound
   lastSound = Date.now();
   if (!(await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] })).length) {
     opening ??= chrome.offscreen
@@ -76,7 +84,7 @@ async function playSound(sound, volume) {
       .finally(() => (opening = null));
     await opening;
   }
-  await chrome.runtime.sendMessage({ sound, volume });
+  await chrome.runtime.sendMessage({ sound, volume, ring });
 }
 
 // ---------------------------------------------------------------- The rate on the icon

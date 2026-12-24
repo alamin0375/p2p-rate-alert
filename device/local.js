@@ -1,7 +1,7 @@
 // Runs the alerts on this device, for people without a server. Answers the same
 // requests as the server does (server/api.js), so the screens work with either.
 import {
-  DEFAULT_SPEC, HOUR, MAX_WATCHES, REST, carryState, cleanProfile, cleanSpec, pastOf, sameMarket, seriesKey, viewOf,
+  DEFAULT_SPEC, HOUR, MAX_WATCHES, REST, carryState, cleanProfile, cleanSpec, pastOf, readySpec, sameMarket, seriesKey, viewOf,
 } from "../shared/core.js";
 import { Market, MarketError } from "../shared/market.js";
 import { applyOffers, outage } from "../shared/step.js";
@@ -181,11 +181,10 @@ export class Local {
             await this.setSpec(watch, spec);
             return Object.assign(watch, { state, paused: false, snooze: 0, waiting });
           });
-        case "POST /watch/ready": // paid, or wants to buy: the alert starts afresh, with the amount if one was given
+        case "POST /watch/ready": // paid, or wants to buy: the alert starts afresh, with the amount and the target if they were given
           return await this.change(async () => {
             const watch = this.watch(body.id);
-            const { amount = watch.spec.amount, unit = watch.spec.unit } = body;
-            await this.setSpec(watch, cleanSpec({ ...watch.spec, when: "ready", amount, unit }));
+            await this.setSpec(watch, readySpec(watch.spec, body));
             return Object.assign(watch, { state: {}, paused: false, snooze: 0, waiting: false });
           });
         case "POST /watch/done": // sold, or bought: silent until the next time
@@ -215,7 +214,7 @@ export class Local {
             me.seen = this.now();
           });
         case "POST /test":
-          return await this.change(() => this.tell({ t: this.now(), kind: "test", loud: body.loud === true }));
+          return await this.change(() => this.tell({ t: this.now(), kind: "test", loud: body.loud === true, call: body.loud === true && body.call === true }));
         default:
           throw new ApiProblem("notFound");
       }

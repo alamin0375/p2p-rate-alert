@@ -1,11 +1,13 @@
 package io.github.alamin0375.p2pratealert;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.os.Build;
 import android.os.Bundle;
@@ -24,6 +26,7 @@ public final class MainActivity extends Activity {
     private static final String MODERN = "typeof Map.groupBy === 'function' && CSS.supports('width', '1cqi')";
 
     /** The app, while it is on the screen. */
+    @SuppressLint("StaticFieldLeak") // let go in onPause
     static MainActivity visible;
 
     private LinearLayout root;
@@ -56,7 +59,7 @@ public final class MainActivity extends Activity {
             });
         }
         if (Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::goBack);
-        look((getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES);
+        look((getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
         Engine.of(this); // gets ready while the page loads
         show(getIntent().getStringExtra(TAB));
     }
@@ -150,7 +153,8 @@ public final class MainActivity extends Activity {
     }
 
     @Override
-    @SuppressWarnings("deprecation") // only used before Android 13
+    @SuppressWarnings("deprecation")
+    @SuppressLint("GestureBackNavigation") // only used before Android 13, see onCreate
     public void onBackPressed() {
         goBack();
     }

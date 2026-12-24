@@ -21,7 +21,7 @@ export function offer(price, { orders = 500, finish = 0.99, name = "KhanTrader",
 export async function world({ setUp = true, rate = 133.5 } = {}) {
   const w = {
     now: Date.UTC(2026, 11, 23, 6, 0), // noon in Dhaka
-    rate, down: false, wakeAt: null, sent: [], calls: [], pushes: [], log: [], binance: 0, refuse: null, updates: 0,
+    rate, down: false, wakeAt: null, sent: [], calls: [], pushes: [], rings: [], log: [], binance: 0, refuse: null, updates: 0,
   };
   const ok = (result) => Response.json({ ok: true, result });
   const fetch = async (url, init) => {
@@ -45,6 +45,10 @@ export async function world({ setUp = true, rate = 133.5 } = {}) {
       }
       return ok(true);
     }
+    if (host === "api.callmebot.com") {
+      w.rings.push(Object.fromEntries(new URL(url).searchParams));
+      return new Response(w.ringAnswer ?? "<p>Calling @someone</p>", { status: w.ringStatus ?? 200 });
+    }
     w.pushes.push([url, init]);
     return new Response(null, { status: w.pushStatus ?? 201 });
   };
@@ -64,7 +68,7 @@ export async function world({ setUp = true, rate = 133.5 } = {}) {
       w.engine,
       new Request(`${URL_}/telegram`, { method: "POST", headers: { "x-telegram-bot-api-secret-token": secret ?? "" }, body: JSON.stringify({ update_id: ++w.updates, ...update }) }),
     );
-  const person = (id, lang = "en") => ({ id, first_name: `P${id}`, language_code: lang });
+  const person = (id, lang = "en") => ({ id, first_name: `P${id}`, username: w.nameless ? undefined : `person_${id}`, language_code: lang });
   /** Someone types something. Returns the texts they got back. */
   w.type = async (id, text, lang) => {
     const before = w.sent.length;

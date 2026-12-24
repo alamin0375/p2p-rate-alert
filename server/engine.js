@@ -2,14 +2,16 @@
 // minute and delivers what the rules find. Runs on Cloudflare (worker.js) or on
 // any computer that stays on (node.js); both hand it a small SQLite database.
 import {
-  DEFAULT_PROFILE, DEFAULT_SPEC, HOUR, MAX_WATCHES, REST, carryState, cleanProfile, cleanSpec, heldUntil, pastOf, sameMarket, seriesKey,
+  DEFAULT_PROFILE, DEFAULT_SPEC, HOUR, MAX_WATCHES, REST, carryState, cleanProfile, cleanSpec, heldUntil, pastOf, readySpec, sameMarket, seriesKey,
 } from "../shared/core.js";
 import { Market } from "../shared/market.js";
 import { applyOffers, outage } from "../shared/step.js";
 import { describe } from "../shared/alerts.js";
-import { alertMessage, digestMessage } from "../shared/messages.js";
+import { alertMessage, digestMessage, message } from "../shared/messages.js";
+import { ALLOW, CALL_PAUSE, ring } from "./calls.js";
 import { newPushKeys, sendPush } from "./push.js";
 import { Telegram } from "../shared/telegram.js";
+import { t } from "../shared/words.js";
 
 const TICK = 60e3;
 const IDLE = 10 * 60e3;
@@ -28,6 +30,8 @@ CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY,             -- Telegram user
   status TEXT NOT NULL,               -- ok, waiting for the owner, blocked by the owner, gone (stopped the bot)
   name TEXT NOT NULL,
+  username TEXT,                      -- for calls, as Telegram gave it to us
+  calls INTEGER NOT NULL DEFAULT 0,   -- they want their Telegram to ring, see calls.js
   profile TEXT NOT NULL,
   feed TEXT NOT NULL DEFAULT '[]',    -- latest updates, newest first
   seen INTEGER NOT NULL DEFAULT 0,    -- time of the newest update they have looked at
@@ -41,7 +45,7 @@ CREATE TABLE IF NOT EXISTS watches (
   paused INTEGER NOT NULL DEFAULT 0, snooze INTEGER NOT NULL DEFAULT 0, waiting INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS watches_user ON watches (user);
-CREATE TABLE IF NOT EXISTS outbox (   -- kind: chat, held (quiet hours) or push
+CREATE TABLE IF NOT EXISTS outbox (   -- kind: chat, held (quiet hours), call or push
   id INTEGER PRIMARY KEY, user INTEGER NOT NULL, kind TEXT NOT NULL, due INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, entry TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user INTEGER NOT NULL, label TEXT NOT NULL, created INTEGER NOT NULL) WITHOUT ROWID;
@@ -59,7 +63,14 @@ export class ApiError extends Error {
 }
 
 const readWatch = (row) => ({ ...row, spec: JSON.parse(row.spec), state: JSON.parse(row.state), paused: Boolean(row.paused), waiting: Boolean(row.waiting) });
-const readUser = (row) => row && { ...row, profile: JSON.parse(row.profile) };
+const readUser = (row) => row && { ...row, profile: JSON.parse(row.profile), calls: Boolean(row.calls) };
+
+/** What the database of an older version does not have yet. */
+const ADDED = [
+  ["watches", "waiting", "INTEGER NOT NULL DEFAULT 0"],
+  ["users", "username", "TEXT"],
+  ["users", "calls", "INTEGER NOT NULL DEFAULT 0"],
+];
 
 export class Engine {
   /**
@@ -72,9 +83,8 @@ export class Engine {
     this.sending = Promise.resolve();
     this.hits = new Map();
     db.exec(SCHEMA);
-    // Servers from version 2.0 do not know alerts that wait for a payment yet.
-    if (!db.all("PRAGMA table_info(watches)").some((column) => column.name === "waiting")) {
-      db.exec("ALTER TABLE watches ADD COLUMN waiting INTEGER NOT NULL DEFAULT 0");
+    for (const [table, column, type] of ADDED) {
+      if (!db.all(`PRAGMA table_info(${table})`).some((x) => x.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
     }
   }
 
@@ -120,8 +130,8 @@ export class Engine {
     const profile = cleanProfile({ lang: language_code?.startsWith("bn") ? "bn" : "en", zone: home.zone });
     const name = String(first_name || username || id).slice(0, 60);
     this.db.all(
-      "INSERT INTO users (id, status, name, profile, created) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
-      id, status, name, JSON.stringify(profile), this.now(),
+      "INSERT INTO users (id, status, name, username, profile, created) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
+      id, status, name, username ?? null, JSON.stringify(profile), this.now(),
     );
     return this.user(id);
   }
@@ -137,6 +147,11 @@ export class Engine {
       this.db.all("UPDATE users SET profile = ? WHERE id = ?", JSON.stringify(profile), user.id);
     }
     return { ...user, profile };
+  }
+
+  /** Always the username Telegram told us, never one that was typed in: nobody may let someone else's phone ring. */
+  setCalls(id, on, username) {
+    this.db.all("UPDATE users SET calls = ?, username = ? WHERE id = ?", on ? 1 : 0, username ?? this.user(id).username, id);
   }
 
   isOwner(id) {
@@ -184,10 +199,9 @@ export class Engine {
     this.db.all("UPDATE series SET data = ? WHERE id = ?", JSON.stringify({ ...this.series(to), past }), to);
   }
 
-  /** Paid, or wants to buy: the alert starts afresh, with the amount if one was given. */
-  setReady(userId, id, { amount, unit } = {}) {
-    const { spec } = this.watch(userId, id);
-    this.saveWatch(userId, { id, spec: { ...spec, when: "ready", ...(amount !== undefined && { amount, unit: unit ?? spec.unit }) } });
+  /** Paid, or wants to buy: the alert starts afresh, with the amount and the target if they were given. */
+  setReady(userId, id, given = {}) {
+    this.saveWatch(userId, { id, spec: readySpec(this.watch(userId, id).spec, given) });
     this.db.all("UPDATE watches SET waiting = 0, paused = 0, snooze = 0, state = '{}' WHERE id = ?", id);
     this.reload(userId);
   }
@@ -384,6 +398,7 @@ export class Engine {
       this.db.all("INSERT INTO outbox (user, kind, due, entry) VALUES (?, ?, ?, ?)", userId, kind, due, JSON.stringify(entry));
     if (snoozed) return;
     if (entry.loud) add(until ? "held" : "chat", until ?? now);
+    if (entry.call && !until && user.calls) add("call", now);
     else if (!until && this.one("SELECT 1 FROM push WHERE user = ? LIMIT 1", userId)) add("push", now);
   }
 
@@ -418,6 +433,7 @@ export class Engine {
     if (status !== "ok") return done();
     try {
       if (kind === "push") await this.sendQuiet(user, profile, entries[0]);
+      else if (kind === "call") this.call(user, profile, entries[0], tries);
       else {
         const app = this.bot.url;
         const now = this.now();
@@ -437,6 +453,22 @@ export class Engine {
         rows.forEach((r) => this.db.all("UPDATE outbox SET tries = tries + 1, due = ? WHERE id = ?", due, r.id));
       }
     }
+  }
+
+  /** Lets their Telegram ring. Nobody else has to wait for it: the answer only comes when the call is over. */
+  call(user, { lang, zone }, entry, tries = 0) {
+    const { title, lines } = describe(lang, zone, entry);
+    this.calling = ring(this.fetch, this.user(user).username, `${title}. ${lines[0]}`, lang).then((problem) => {
+      if (problem === "busy" && tries < 2) {
+        this.db.all("INSERT INTO outbox (user, kind, due, tries, entry) VALUES (?, 'call', ?, ?, ?)", user, this.now() + CALL_PAUSE, tries + 1, JSON.stringify(entry));
+        return this.wakeBy(this.now() + CALL_PAUSE);
+      }
+      if (!problem) return entry.kind === "test" && this.say(user, message(t(lang, "botCallOn")));
+      if (problem === "callNotAllowed") this.setCalls(user, false); // or they would read this with every alert
+      const rows = [problem === "callNotAllowed" && [{ text: t(lang, "btnOpenCallMe"), url: ALLOW }], [{ text: t(lang, "btnCallNow"), callback_data: "ring" }]];
+      return this.say(user, message(t(lang, problem === "busy" ? "callFailed" : problem), rows.filter(Boolean)));
+    });
+    return this.calling.catch((e) => this.log.error("call failed:", e?.message));
   }
 
   priceFor(entries) {

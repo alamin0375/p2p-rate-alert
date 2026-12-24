@@ -2,7 +2,7 @@
 <resources>
     <color name="pine">#02403d</color>
     <color name="glow">#f4eb5b</color>
-    <!-- The same as --panel and --card in app/style.css. -->
+    <!-- The same as "panel" and "card" in app/style.css. -->
     <color name="panel_light">#f5f5f5</color>
     <color name="panel_dark">#121515</color>
     <color name="menu_light">#ffffff</color>

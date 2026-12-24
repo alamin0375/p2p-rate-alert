@@ -75,6 +75,16 @@ test("for buying, a price far below everyone else's is held back", () => {
   const seen = minutes(watch({}, { side: "BUY" }), [[ad("x", 124.97), ad("a", 132.59), ad("b", 132.6)]], "BUY");
   assert.deepEqual([seen[0].best, seen[0].skipped[0].price], [132.59, 124.97]);
 });
+test("an alert rings if one of the rules behind it should, but quiet news never does", () => {
+  const w = watch({ target: { on: true, rate: 134.4, loud: true, call: true }, peak: { ...EVERY_HIGH, call: false }, drop: OFF, flat: { on: true, hours: 3, loud: false, call: true } });
+  assert.equal(w.spec.rules.flat.call, false, "quiet and ringing exclude each other");
+  const step = applyOffers({}, { side: "SELL", offers: market, skipped: [] }, [w], T0);
+  const at = (price, state) => applyOffers(step.series, { side: "SELL", offers: [ad("c", price), ...market], skipped: [] }, [{ ...w, state }], T0 + 60e3).results[0].entries;
+  const { state } = step.results[0];
+  assert.deepEqual(at(134.42, state).map((e) => [e.kind, e.call]), [["target", true]]);
+  const calm = watch({ target: OFF, drop: OFF });
+  assert.equal(applyOffers(step.series, { side: "SELL", offers: [ad("c", 134.42), ...market], skipped: [] }, [{ ...calm, state }], T0 + 60e3).results[0].entries[0].call, undefined);
+});
 test("one alert carries everything that happened, loud and quiet apart", () => {
   const w = watch({ target: { on: true, rate: 134.4, loud: true }, peak: { ...EVERY_HIGH, step: 0, loud: false }, drop: OFF });
   const step = applyOffers({}, { side: "SELL", offers: market, skipped: [] }, [w], T0);

@@ -5,7 +5,7 @@
 //   start           the first guesses for a new user: { lang, zone, fiat }
 //   fetch           for requests to Binance and Telegram, never with cookies
 //   every(minutes)  asks for check() to be called this often
-//   notify(notice)  shows { id, loud, calm, goal, title, lines, url, buttons: [{ key, title, url }] }
+//   notify(notice)  shows { id, loud, calm, call, title, lines, url, buttons: [{ key, title, url }] }
 //   showRate(now)   keeps the rate visible, on the icon or the home screen
 //   open(url)       opens a web page
 //   openApp(tab)    opens the app
@@ -13,7 +13,7 @@
 //   prefs           optional: other first settings than DEFAULT_PREFS
 //   quietAlways     optional: show quiet notes even if a server is connected and pop-ups are off
 //   linkedEvery     optional: (prefs) => minutes between looks at the server, normally 2
-import { HOUR, RULE_OF, heldUntil } from "../shared/core.js";
+import { HOUR, heldUntil } from "../shared/core.js";
 import { describe } from "../shared/alerts.js";
 import { marketUrl, offerUrl } from "../shared/market.js";
 import { alertMessage, doneText } from "../shared/messages.js";
@@ -73,7 +73,7 @@ export class Keeper {
     if (!version || version === latest) return;
     const { lang } = (await this.state()).me;
     await this.place.notify({
-      id: "quiet|update", loud: false, calm: true, goal: false, title: t(lang, "alertUpdate", { version }), lines: [t(lang, "lineUpdate")], url: null, buttons: [], prefs: await this.prefs(),
+      id: "quiet|update", loud: false, calm: true, call: false, title: t(lang, "alertUpdate", { version }), lines: [t(lang, "lineUpdate")], url: null, buttons: [], prefs: await this.prefs(),
     });
   }
 
@@ -121,7 +121,7 @@ export class Keeper {
       id: [entry.loud ? "loud" : "quiet", entry.watch ?? 0, entry.t, ...buttons.map((b) => b.key)].join("|"),
       loud: entry.loud,
       calm,
-      goal: entry.events?.some((e) => RULE_OF[e.kind] === "target") ?? false,
+      call: Boolean(entry.call) && !calm, // rings until someone looks
       title,
       lines: [...lines, ...offer],
       url: entry.offer ? offerUrl(entry.offer) : null,

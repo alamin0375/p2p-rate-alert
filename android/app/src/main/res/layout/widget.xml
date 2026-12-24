@@ -31,7 +31,7 @@
             android:layout_height="wrap_content"
             android:includeFontPadding="false"
             android:maxLines="1"
-            android:text="–"
+            android:text="@string/no_rate"
             android:textColor="#ffffff"
             android:textSize="28sp" />
 

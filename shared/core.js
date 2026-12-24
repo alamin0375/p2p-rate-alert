@@ -35,11 +35,12 @@ export const DEFAULT_SPEC = {
   minOrders: 20, // last 30 days
   blocked: [], // trader names that never count
   // When to tell you. loud = Telegram or a pop-up with sound, otherwise a quiet notice.
+  // call = it also rings, like a phone call.
   rules: {
-    target: { on: false, rate: null, near: null, loud: true },
-    peak: { on: true, hours: 24, step: null, loud: true },
-    drop: { on: true, by: null, loud: true },
-    flat: { on: true, hours: 3, band: null, loud: false },
+    target: { on: false, rate: null, near: null, loud: true, call: false },
+    peak: { on: true, hours: 24, step: null, loud: true, call: false },
+    drop: { on: true, by: null, loud: true, call: false },
+    flat: { on: true, hours: 3, band: null, loud: false, call: false },
   },
 };
 
@@ -126,9 +127,18 @@ export function cleanSpec(input) {
       },
     },
   };
+  for (const [name, rule] of Object.entries(spec.rules)) rule.call = rule.loud && flag(r[name]?.call, false);
   if (spec.rules.target.on && !spec.rules.target.rate) throw new SpecError("needTarget", "target");
   if (!Object.values(spec.rules).some((rule) => rule.on)) throw new SpecError("needRule", "rules");
   return spec;
+}
+
+/** The alert of someone who just got paid, or wants to buy now. What they did not say stays as it was. */
+export function readySpec(spec, { amount = spec.amount, unit = spec.unit, target }) {
+  const rules = structuredClone(spec.rules);
+  if (target !== undefined) Object.assign(rules.target, { on: Boolean(target), rate: target || null });
+  if (!Object.values(rules).some((rule) => rule.on)) rules.peak.on = true;
+  return cleanSpec({ ...spec, when: "ready", amount, unit, rules });
 }
 
 /** Is this the alert everyone starts with, in whatever currency? */
@@ -260,6 +270,35 @@ export function rankOf(track, side, price, now) {
     days: Math.max(1, Math.round((now - rows[0][0]) / (24 * HOUR))),
     top: best >= -EPS,
   };
+}
+
+/**
+ * Can the rate get to `goal`? Judged only by offers that fit the filters: `price` is the best now,
+ * `week` the best of each hour of the last 7 days as [[time, rate], ...]. Returns null without a rate, or
+ *   level      "there", "likely", "possible", "unlikely" or "unreal"
+ *   gap        how far it is from now
+ *   days, hit  how many days are known, and on how many it got there
+ *   best       the best of these days
+ *   try        for a goal out of reach: a rate it got to on at least half of the days
+ */
+export function chanceOf({ price, week = [] }, side, goal, now) {
+  if (!price || !(goal > 0)) return null;
+  const pick = side === "SELL" ? Math.max : Math.min;
+  const parts = Array.from({ length: 7 }, () => []);
+  for (const [t, rate] of week) parts[Math.floor((now - t) / (24 * HOUR))]?.push(rate);
+  const known = parts.filter((day) => day.length >= 8);
+  const bests = known.map((day) => pick(...day)).sort((a, b) => gain(side, b, a));
+  const gap = gain(side, goal, price);
+  const result = { gap: Math.max(gap, 0), days: bests.length, hit: bests.filter((x) => gain(side, x, goal) >= -EPS).length, best: bests[0] ?? null, try: null };
+  if (gap <= EPS) return { ...result, level: "there" };
+  if (bests.length < 2) return { ...result, days: 0, level: gap <= price * 0.002 ? "likely" : gap <= price * 0.007 ? "possible" : gap <= price * 0.015 ? "unlikely" : "unreal" };
+  if (result.hit) return { ...result, level: result.hit * 2 >= bests.length ? "likely" : "possible" };
+  // Never seen. A little more than the best is possible on any day, several days' worth of movement is not.
+  const moves = known.map((day) => Math.max(...day) - Math.min(...day)).sort((a, b) => a - b);
+  const usual = Math.max(moves[Math.floor(moves.length / 2)], auto("drop", price));
+  const beyond = gain(side, goal, bests[0]);
+  if (beyond <= usual + EPS) return { ...result, level: "possible" };
+  return { ...result, level: beyond <= 3 * usual + EPS ? "unlikely" : "unreal", try: pick(price, bests[Math.ceil(bests.length / 2) - 1]) };
 }
 
 /** How long the rate has stayed inside `band`, in ms. Never looks across a hole in the data. */

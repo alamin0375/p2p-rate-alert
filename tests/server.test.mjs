@@ -229,7 +229,96 @@ test("what someone got paid can be typed in many ways", () => {
   assert.equal(as("paid 1,250.5 USDT"), "1250.5 asset");
   assert.equal(as("60000 bdt"), "60000 fiat");
   assert.equal(as("৫০০০ টাকা"), "5000 fiat");
+  assert.equal(as("500 usdt 134.5"), "500 asset 134.5", "a second number is the rate they want");
   for (const nothing of ["", "today", "0", "9".repeat(40)]) assert.equal(as(nothing), "", nothing);
+});
+
+test("after a payment it asks for the rate, and says how realistic it is", async () => {
+  const w = await world({ rate: 133.32 });
+  await w.type(1, "/start");
+  w.engine.saveWatch(1, { id: w.watchOf(1).id, spec: { ...w.watchOf(1).spec, when: "ready" } });
+  assert.match((await w.type(1, "/paid 500"))[0], /At which rate do you want to sell\?/);
+  assert.match((await w.type(1, "134"))[0], /Target set: 134.00 BDT[^]*Possible with some patience. It is 0.68 away/);
+  assert.match((await w.type(1, "137"))[0], /Not quite possible right now. It is 3.68 away/);
+  assert.match((await w.type(1, "/paid 300 134.1"))[0], /300 USDT = 39,996 BDT[^]*Your target is 134.10 BDT.[^]*Possible/);
+  assert.equal(w.watchOf(1).spec.rules.target.rate, 134.1);
+  await w.type(1, "/paid 300 9");
+  assert.equal(w.watchOf(1).spec.rules.target.rate, 134.1, "a rate nobody can mean is ignored");
+
+  for (let hour = 0; hour < 72; hour++) await w.pass(6, 133.4 + (hour % 24 === 20 ? 0.5 : 0)).then(() => (w.now += 54 * 60e3));
+  const [answer] = await w.type(1, "137");
+  assert.match(answer, /Not quite possible right now. The best of the last 3 days was 133.90.\nMore realistic: 133.90/);
+  await w.press(1, w.sent.at(-1).buttons.find((x) => /133.90/.test(x.text)).callback_data);
+  assert.equal(w.watchOf(1).spec.rules.target.rate, 133.9, "one press takes the better rate");
+});
+
+test("Telegram rings for the target, once someone has set it up and tried it", async () => {
+  const w = await world({ rate: 133.5 });
+  await w.type(1, "/start");
+  await w.type(1, "134");
+  const [how] = await w.type(1, "/call");
+  assert.match(how, /CallMeBot, a free service that isn't ours. It gets your username @person_1/);
+  await w.press(1, "ring");
+  await w.engine.calling;
+  assert.deepEqual([w.rings.length, w.rings[0].user, w.rings[0].cc], [1, "@person_1", "no"]);
+  assert.match(w.sent.at(-1).text, /Did it ring\? From now on I also call you when your target is reached/);
+  assert.deepEqual(Object.entries(w.watchOf(1).spec.rules).filter(([, rule]) => rule.call).map(([name]) => name), ["target"]);
+
+  const sent = await w.pass(1, 134.02);
+  await w.engine.calling;
+  assert.match(sent[0].text, /Target reached/, "the message comes too");
+  assert.equal(w.rings.length, 2);
+  assert.equal(w.rings[1].text, "Target reached: 134.02 BDT. Your target was 134.00.", "and nothing about amounts leaves the server");
+  await w.pass(1, 134.5);
+  assert.equal(w.rings.length, 2, "a new high does not ring unless they want it to");
+
+  await w.press(1, "noring");
+  await w.pass(30, 133.2);
+  await w.pass(1, 134.1);
+  assert.equal(w.rings.length, 2);
+});
+
+test("a call that cannot go out is explained, and never repeated for nothing", async () => {
+  const w = await world();
+  await w.type(1, "/start");
+  const attempt = async (answer, status) => {
+    Object.assign(w, { ringAnswer: answer, ringStatus: status });
+    w.now += 61e3;
+    await w.press(1, "ring");
+    await w.engine.calling;
+    return w.sent.at(-1).text;
+  };
+  assert.match(await attempt("<b>Permission denied!</b>"), /CallMeBot isn't allowed to yet/);
+  assert.equal(w.engine.user(1).calls, false);
+  assert.match(await attempt("Error: Calls disabled by user privacy"), /Privacy and Security/);
+  assert.match(await attempt("", 208), /didn't work this time/);
+
+  // Busy: it tries again a little later, twice.
+  w.rings.length = 0;
+  await attempt("", 503);
+  await w.pass(5);
+  await w.engine.calling;
+  assert.equal(w.rings.length, 3);
+
+  w.nameless = true;
+  assert.match((await w.type(2, "/call"))[0], /hello|choose one/i);
+  await w.press(2, "ring");
+  assert.match(w.sent.at(-1).text, /you need a Telegram username/);
+});
+
+test("nobody can make someone else's phone ring", async () => {
+  const w = await world();
+  await w.type(1, "/start");
+  const me = w.miniApp(1);
+  await w.api("/api/profile", { calls: true, username: "someone_else" }, me);
+  await w.api("/api/calls", { username: "someone_else" }, me);
+  await w.api("/api/test", { loud: true, call: true }, me);
+  assert.equal(w.rings.length, 0);
+  await w.press(1, "ring");
+  await w.engine.calling;
+  const { cloud } = await w.api("/api/state", undefined, me);
+  assert.deepEqual([cloud.calls, cloud.username], [true, "person_1"]);
+  assert.equal((await w.api("/api/calls/stop", {}, me)).cloud.calls, false);
 });
 
 test("with several alerts, the bot asks which one the payment is for", async () => {
@@ -261,13 +350,16 @@ test("the app can start and end the waiting too, but only for your own alerts", 
   assert.equal((await w.api("/api/watch/done", { id }, me)).watches[0].waiting, true);
 });
 
-test("a server from version 2.0 learns to wait without losing anything", async () => {
+test("a server from version 2.0 learns the new things without losing anything", async () => {
   const db = openDatabase(":memory:");
   db.exec(`CREATE TABLE watches (id INTEGER PRIMARY KEY, user INTEGER NOT NULL, series INTEGER NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL DEFAULT '{}',
     paused INTEGER NOT NULL DEFAULT 0, snooze INTEGER NOT NULL DEFAULT 0); INSERT INTO watches (user, series, spec) VALUES (1, 1, '{}')`);
+  db.exec(`CREATE TABLE users (id INTEGER PRIMARY KEY, status TEXT NOT NULL, name TEXT NOT NULL, profile TEXT NOT NULL, feed TEXT NOT NULL DEFAULT '[]',
+    seen INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL); INSERT INTO users (id, status, name, profile, created) VALUES (1, 'ok', 'A', '{}', 1)`);
   for (let start = 0; start < 2; start++) {
     const engine = new Engine({ db, wake: () => {}, fetch, now: Date.now });
     assert.deepEqual(engine.watches(1).map((x) => x.waiting), [false]);
+    assert.deepEqual([engine.user(1).calls, engine.user(1).username], [false, null]);
   }
 });
 

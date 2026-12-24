@@ -37,6 +37,13 @@ export function rankText(lang, { share, days, top }) {
   return top ? t(lang, "rankTop", { d: days }) : t(lang, "rank", { n: Math.round(share * 100), d: days });
 }
 
+/** Whether a target is realistic, in one or two sentences, for what `chanceOf` found. */
+export function chanceText(lang, chance, price) {
+  const { level, gap, days, hit, best } = chance;
+  const how = level === "there" ? "" : hit ? "Days" : days ? "Best" : "Gap";
+  return t(lang, `chance_${level}${how}`, { gap: fmtGap(gap, price), n: hit, d: days, best: best ? fmtRate(best) : "" });
+}
+
 const clock = (lang, hour) => new Date(Date.UTC(2026, 0, 1, hour)).toLocaleTimeString(locale(lang), { hour: "numeric", timeZone: "UTC" });
 
 /** The start of one of the eight parts of the day, and "9 PM–12 AM" for all of it. */
@@ -59,13 +66,14 @@ export function worth(spec, price) {
  * A feed entry holds everything its text needs, so it still reads right after
  * the alert it came from is changed or deleted.
  */
-export function entryFrom(watch, events, { offer, day, loud, now }) {
+export function entryFrom(watch, events, { offer, day, loud, call = false, now }) {
   const { side, asset, fiat, amount, unit, name, when } = watch.spec;
   return {
     t: now,
     watch: watch.id,
     kind: events[0].kind,
     loud,
+    ...(call && { call }),
     price: offer.price,
     pair: { side, asset, fiat, amount, unit, name, when },
     events,
@@ -131,7 +139,8 @@ export function describe(lang, zone, entry) {
   if (entry.kind === "problem") return { title: t(lang, "alertProblem"), lines: [t(lang, "lineProblem")], offer: [] };
   if (entry.kind === "back") return { title: t(lang, "alertBack"), lines: [t(lang, "lineBack")], offer: [] };
   if (entry.kind === "test") {
-    return { title: t(lang, entry.loud ? "alertTest" : "alertTestQuiet"), lines: [t(lang, entry.loud ? "lineTest" : "lineTestQuiet")], offer: [] };
+    const kind = entry.call ? "Call" : entry.loud ? "" : "Quiet";
+    return { title: t(lang, `alertTest${kind}`), lines: [t(lang, `lineTest${kind}`)], offer: [] };
   }
   const { pair, offer, events, price } = entry;
   const lines = events.map((e) => eventLine(lang, zone, entry, e));
@@ -168,6 +177,6 @@ export function ruleTexts(lang, spec, price) {
     [drop, () => t(lang, `ruleDrop${way}`, { by: fmtGap(drop.by ?? auto("drop", at), at) })],
     [flat, () => t(lang, "ruleFlat", { time: fmtSpan(lang, flat.hours * HOUR) })],
   ];
-  const rules = all.filter(([rule]) => rule.on).map(([rule, text]) => (rule.loud ? text() : t(lang, "ruleQuiet", { rule: text() })));
+  const rules = all.filter(([rule]) => rule.on).map(([rule, text]) => (rule.call ? t(lang, "ruleCall", { rule: text() }) : rule.loud ? text() : t(lang, "ruleQuiet", { rule: text() })));
   return spec.when === "ready" ? [...rules, t(lang, `ruleReady${way}`)] : rules;
 }

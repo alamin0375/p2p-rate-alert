@@ -23,6 +23,7 @@ tasks.named('preBuild') { dependsOn web }
 android {
     namespace 'io.github.alamin0375.p2pratealert'
     compileSdk 36
+    buildToolsVersion "36.0.0"
 
     defaultConfig {
         applicationId 'io.github.alamin0375.p2pratealert'
@@ -55,8 +56,8 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     lint {
-        warningsAsErrors false
-        abortOnError true
+        warningsAsErrors true
+        disable 'UnusedAttribute', 'GradleDependency', 'AndroidGradlePluginVersion', 'OldTargetApi' // new things old phones ignore, and news about versions
     }
     dependenciesInfo {
         includeInApk false

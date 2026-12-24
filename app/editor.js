@@ -1,8 +1,9 @@
 // The form to change an alert, or to make a new one.
-import { COINS, DEFAULT_SPEC, HOUR, auto } from "../shared/core.js";
+import { COINS, DEFAULT_SPEC, HOUR, auto, sameMarket } from "../shared/core.js";
 import { fmtGap, fmtRate, fmtSpan, targetFrom, watchTitle } from "../shared/alerts.js";
-import { button, card, choice, field, number, round, select, toggle } from "./controls.js";
+import { button, card, choice, field, link, number, round, select, toggle } from "./controls.js";
 import { h, icon } from "./dom.js";
+import { outlook } from "./outlook.js";
 
 /** Opens the form for an alert, or for a new one. `focus` names a field to start in. */
 export function edit(app, watch, focus) {
@@ -14,6 +15,9 @@ export function edit(app, watch, focus) {
   if (focus) app.editor.point(focus);
 }
 
+/** Where calls on Telegram are set up: in the chat with the bot. */
+export const callsUrl = ({ bot }) => `https://t.me/${bot}?start=call`;
+
 const currencies = (lang) => {
   const names = new Intl.DisplayNames(lang, { type: "currency" });
   return Intl.supportedValuesOf("currency").map((c) => [c, `${c} – ${names.of(c)}`]);
@@ -23,7 +27,7 @@ export class Editor {
   constructor(app, watch, spec) {
     Object.assign(this, { app, watch, spec, methods: null, query: "" });
     this.t = app.t.bind(app);
-    this.look = h("div", { class: "look", role: "status" });
+    this.preview = h("div", { class: "look", role: "status" });
     this.pays = h("div", { class: "pays" });
     this.rules = h("div", { class: "rulecards" });
     this.traders = h("div", { class: "chips" });
@@ -41,9 +45,9 @@ export class Editor {
       h("div", { class: "title" }, round("back", this.t("back"), () => this.close()), h("div", {}, h("h1", {}, this.t(watch ? "editAlert" : "newAlert")))),
       card(this.t("sectionTrade"), this.market(), this.amount, h("div", { class: "field" }, h("span", { class: "name" }, this.t("payment")), this.pays)),
       card(this.t("sectionTraders"), this.trust()),
-      h("section", { class: "card" }, h("h2", {}, this.t("sectionWhen")), this.runs, h("p", { class: "legend" }, icon("bell"), this.t(app.dayAndNight ? "loudMeansCloud" : "loudMeansLocal")), h("p", { class: "legend" }, icon("quiet"), this.t("quietMeans")), this.rules),
+      h("section", { class: "card" }, h("h2", {}, this.t("sectionWhen")), this.runs, h("p", { class: "legend" }, icon("bell"), this.t(app.dayAndNight ? "loudMeansCloud" : "loudMeansLocal")), h("p", { class: "legend" }, icon("ring"), this.t(app.dayAndNight ? "callMeansCloud" : "callMeansLocal")), h("p", { class: "legend" }, icon("quiet"), this.t("quietMeans")), this.rules),
       card(null, field(this.t("name"), h("input", { type: "text", maxLength: 40, value: spec.name, placeholder: watchTitle(app.lang, { ...spec, name: "" }), oninput: (e) => (spec.name = e.target.value) }), this.t("nameHint"))),
-      this.look,
+      this.preview,
       h("div", { class: "actions" }, h("button", { class: "btn primary", type: "submit" }, this.t("save")), button(this.t("cancel"), () => this.close(), { kind: "outline" }), watch && this.remove()),
     ];
   }
@@ -51,6 +55,14 @@ export class Editor {
   /** The current rate, as a base for the automatic sizes. */
   get price() {
     return this.best ?? this.watch?.view.price ?? this.spec.rules.target.rate ?? 100;
+  }
+
+  /** What the note below the target needs: the past week, moved to the level of the filters as they are now. */
+  look() {
+    const { spec, watch, best } = this;
+    const { price, chart } = (watch && sameMarket(watch.spec, spec) && watch.view) || {};
+    const by = best && price ? best - price : 0;
+    return { spec, price: best ?? price ?? null, week: chart?.week.map(([t, rate]) => [t, rate + by]) ?? [] };
   }
 
   drawAll() {
@@ -173,7 +185,14 @@ export class Editor {
     const unit = spec.fiat;
     const size = (what) => this.t("auto", { n: fmtGap(auto(what, price), price) });
     const from = h("small", {});
+    const goal = number("target", target.rate, (v) => ((target.rate = v), showFrom()), { unit, placeholder: this.best ? fmtRate(this.best) : "" });
+    this.note = outlook(this.app, () => this.look(), (rate) => {
+      target.rate = Number(fmtRate(rate).replaceAll(",", ""));
+      goal.querySelector("input").value = target.rate;
+      showFrom();
+    });
     const showFrom = () => {
+      this.note.show(target.on ? target.rate : null);
       const valid = typeof target.rate === "number" && target.rate > 0 && (target.near === null || typeof target.near === "number");
       from.textContent = valid ? this.t("targetFrom", { from: fmtRate(targetFrom(spec)), target: fmtRate(target.rate) }) : "";
     };
@@ -181,9 +200,10 @@ export class Editor {
     const hours = [1, 2, 3, 4, 6, 8, 12].map((n) => [n, fmtSpan(this.app.lang, n * HOUR)]);
     this.rules.replaceChildren(
       this.rule("target", "target", target, this.t("ruleTargetName"), this.t(`ruleTargetHint${way}`), [
-        field(this.t("targetRate"), number("target", target.rate, (v) => ((target.rate = v), showFrom()), { unit, placeholder: this.best ? fmtRate(this.best) : "" })),
+        field(this.t("targetRate"), goal),
         field(this.t("targetNear"), number("near", target.near, (v) => ((target.near = v), showFrom()), { unit, placeholder: size("near") })),
         from,
+        this.note.el,
       ]),
       this.rule("peak", spec.side === "SELL" ? "rising" : "falling", peak, this.t(`rulePeakName${way}`), this.t(`rulePeakHint${way}`), [
         field(this.t("peakWindow"), select([[6, this.t("last6")], [24, this.t("last24")], [168, this.t("last168")], [720, this.t("last720")]], peak.hours, (v) => (peak.hours = v))),
@@ -204,15 +224,27 @@ export class Editor {
       h("span", { class: "badge" }, icon(name)),
       toggle(title, rule.on, (on) => ((rule.on = on), this.drawRules(), on && id === "target" && this.point("target")), hint),
       rule.on && h("div", { class: "grid" }, fields),
-      rule.on && choice(this.t("howLoud"), [[true, this.t("loud"), "bell"], [false, this.t("quiet"), "quiet"]], rule.loud, (v) => (rule.loud = v), "small"),
+      rule.on && this.loudness(rule),
     );
+  }
+
+  loudness(rule) {
+    const { cloud } = this.app.snap;
+    const missing = h("small", {}, this.t("callsMissing"), " ", cloud && link(this.t("callsSetUp"), callsUrl(cloud), { kind: "golink" }));
+    const pick = (v) => {
+      Object.assign(rule, { loud: v !== "quiet", call: v === "call" });
+      missing.hidden = !rule.call || !cloud || cloud.calls;
+    };
+    const now = rule.call ? "call" : rule.loud ? "loud" : "quiet";
+    pick(now);
+    return h("div", { class: "loudness" }, choice(this.t("howLoud"), [["quiet", this.t("quiet"), "quiet"], ["loud", this.t("loud"), "bell"], ["call", this.t("call"), "ring"]], now, pick, "small"), missing);
   }
 
   // Trying the filters, saving, leaving
 
   async check() {
     const run = (this.run = (this.run ?? 0) + 1);
-    this.look.classList.add("busy");
+    this.preview.classList.add("busy");
     let content;
     try {
       const { offers, skipped } = await this.app.host.api("POST", "/preview", { spec: this.spec });
@@ -225,8 +257,9 @@ export class Editor {
       content = [icon("warn"), h("span", {}, this.app.explain(e))];
     }
     if (run !== this.run) return; // a newer check is on its way
-    this.look.classList.remove("busy");
-    this.look.replaceChildren(...content.filter(Boolean));
+    this.preview.classList.remove("busy");
+    this.preview.replaceChildren(...content.filter(Boolean));
+    this.note?.show(this.spec.rules.target.on ? this.spec.rules.target.rate : null);
   }
 
   /** Puts the cursor into a field that needs attention. */

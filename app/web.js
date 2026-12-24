@@ -55,7 +55,7 @@ async function startInTelegram() {
     telegram.ready();
     telegram.expand();
     if (telegram.isVersionAtLeast("7.7")) telegram.disableVerticalSwipes(); // scrolling must not close the app
-    host.openUrl = (url) => telegram.openLink(url);
+    host.openUrl = (url) => (url.startsWith("https://t.me/") ? telegram.openTelegramLink(url) : telegram.openLink(url));
     host.share = (url, text) => telegram.openTelegramLink(`https://t.me/share/url?${new URLSearchParams({ url, text })}`);
     if (!stored("prefs")) host.prefs = { ...host.prefs, theme: telegram.colorScheme };
     host.drawn = ({ editor }) => (editor ? telegram.BackButton.show() : telegram.BackButton.hide());

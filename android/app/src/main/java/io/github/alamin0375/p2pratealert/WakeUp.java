@@ -8,6 +8,7 @@ import android.content.Intent;
 public final class WakeUp extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
-        CheckService.resume(context);
+        String action = intent.getAction();
+        if (Intent.ACTION_BOOT_COMPLETED.equals(action) || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) CheckService.resume(context);
     }
 }
