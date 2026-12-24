@@ -12,7 +12,9 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.widget.Toast;
@@ -72,16 +74,35 @@ public final class CheckService extends Service {
         return PendingIntent.getForegroundService(context, 0, intent, PendingIntent.FLAG_IMMUTABLE);
     }
 
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private boolean missed; // the last look did not get an answer
+    private final ConnectivityManager.NetworkCallback back = new ConnectivityManager.NetworkCallback() {
+        @Override
+        public void onAvailable(Network network) {
+            main.postDelayed(() -> {
+                if (missed && running) check(); // back online, so do not wait for the next alarm
+            }, 3000);
+        }
+    };
+
     @Override
     public void onCreate() {
         running = true;
+        getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(back);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Notices.prepare(this);
-        if (Build.VERSION.SDK_INT >= 34) startForeground(Notices.RATE, Notices.rate(this), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        else startForeground(Notices.RATE, Notices.rate(this));
+        try {
+            if (Build.VERSION.SDK_INT >= 34) startForeground(Notices.RATE, Notices.rate(this), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            else startForeground(Notices.RATE, Notices.rate(this));
+        } catch (IllegalStateException e) {
+            // Android restarted this by itself at a moment when it does not allow that. An alarm may.
+            next(this);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (intent != null && PRESS.equals(intent.getAction())) press(intent);
         else check();
         return START_STICKY;
@@ -89,16 +110,16 @@ public final class CheckService extends Service {
 
     private void check() {
         next(this); // first, so nothing can break the chain
-        run("check", "online", online());
+        run("check", (result) -> missed = !"true".equals(result), "online", online());
     }
 
     private void press(Intent intent) {
         Notices.remove(this, intent.getStringExtra("place"));
-        run("press", "id", intent.getStringExtra("id"), "key", intent.getStringExtra("key"));
+        run("press", this::say, "id", intent.getStringExtra("id"), "key", intent.getStringExtra("key"));
     }
 
     /** Lets the engine do something, and keeps the phone awake until it is done. */
-    private void run(String task, Object... args) {
+    private void run(String task, Engine.Done done, Object... args) {
         PowerManager.WakeLock awake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "p2p-rate-alert:" + task);
         awake.acquire(60_000);
         JSONObject json = new JSONObject();
@@ -108,7 +129,7 @@ public final class CheckService extends Service {
             throw new IllegalStateException(e);
         }
         Engine.of(this).run(task, json, (result) -> {
-            say(result);
+            done.with(result);
             if (awake.isHeld()) awake.release();
             if (saved(this).getInt("seconds", 0) == 0) stopSelf(); // it was only about a button
         });
@@ -134,6 +155,7 @@ public final class CheckService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        getSystemService(ConnectivityManager.class).unregisterNetworkCallback(back);
         Store.of(this).flush();
     }
 

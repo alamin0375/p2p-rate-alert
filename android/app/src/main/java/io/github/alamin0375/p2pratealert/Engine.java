@@ -4,6 +4,8 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Process;
+import android.util.Log;
 import android.webkit.WebView;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -16,7 +18,9 @@ import org.json.JSONObject;
  * and applies the same rules as the browser extension. Only for the main thread.
  */
 final class Engine {
-    private static final long PATIENCE = 90_000;
+    private static final String TAG = "P2PRateAlert";
+    private static final long PATIENCE = 90_000; // for one task
+    private static final long START_PATIENCE = 60_000; // for the page to get ready
     @SuppressLint("StaticFieldLeak") // only holds on to the app as a whole
     private static Engine instance;
 
@@ -31,6 +35,7 @@ final class Engine {
     private WebView page;
     private boolean ready;
     private int last;
+    private int hung; // how often in a row
 
     static Engine of(Context context) {
         if (instance == null) instance = new Engine(context.getApplicationContext());
@@ -48,6 +53,20 @@ final class Engine {
         page.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false); // nobody sees it, but it matters
         page.addJavascriptInterface(new Phone(context, page, null), "phone");
         page.loadUrl(Pages.FOLDER + "engine.html");
+        WebView started = page;
+        main.postDelayed(() -> {
+            if (page == started && !ready) hangs();
+        }, START_PATIENCE);
+    }
+
+    /** A new page mostly helps. If not, the whole app needs a fresh start: the next alarm of CheckService, or Android itself, begins it. */
+    private void hangs() {
+        Log.w(TAG, "The engine does not answer, for the " + ++hung + ". time");
+        if (hung > 1 && MainActivity.visible == null) {
+            Store.of(context).flush();
+            Process.killProcess(Process.myPid());
+        }
+        restart();
     }
 
     private void restart() {
@@ -73,11 +92,12 @@ final class Engine {
         if (ready) page.evaluateJavascript(call, null);
         else early.add(call);
         main.postDelayed(() -> {
-            if (open.containsKey(number)) restart(); // it hangs
+            if (open.containsKey(number)) hangs();
         }, PATIENCE);
     }
 
     void finished(int number, String json) {
+        hung = 0;
         Done done = open.remove(number);
         if (done != null) done.with(json);
     }

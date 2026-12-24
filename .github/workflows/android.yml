@@ -50,7 +50,7 @@ jobs:
       - name: Try the app
         run: |
           npm install --no-save --silent playwright
-          node tests/android/run.mjs
+          RESTARTS=4 node tests/android/run.mjs
       - name: What Android said, and the pictures as text for whoever cannot download them
         if: failure()
         run: |

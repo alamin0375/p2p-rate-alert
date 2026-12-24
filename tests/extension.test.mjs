@@ -239,6 +239,10 @@ test("alerts can be added, paused and deleted, up to the limit", async () => {
 
 test("Binance being down is reported once, but not when this computer is offline", async () => {
   const b = browser();
+  assert.equal(await b.local.round(), true, "a check tells whether somebody answered, so a phone can try again when it is back online");
+  b.down = true;
+  assert.equal(await b.local.round(false), false);
+  b.down = false;
   await b.pass(2);
   b.down = true;
   assert.deepEqual(await b.pass(30, b.rate, false), [], "no internet: nothing to report");

@@ -20,6 +20,7 @@ const APP = "io.github.alamin0375.p2pratealert";
 const APK = join(root, "android/app/build/outputs/apk/debug/app-debug.apk");
 const PICTURES = join(root, "android/app/build/pictures");
 const PATIENCE = Number(process.env.PATIENCE ?? 1); // more for slow machines
+const RESTARTS = Number(process.env.RESTARTS ?? 1); // how often the phone is started again
 const T = TEXTS.en;
 
 const { _android } = await import("playwright");
@@ -289,6 +290,14 @@ await button("gotPaid").click();
 await button("startAlerts").click();
 await until("paid again", () => page.locator(".hero").getByText("500 USDT").isVisible());
 shell("input keyevent KEYCODE_HOME");
+shell("cmd connectivity airplane-mode enable");
+await sleep(3000);
+look(); // finds nobody, and the next alarm is two minutes away
+await sleep(5000);
+market.rate = 134.05;
+shell("cmd connectivity airplane-mode disable");
+await until("back from airplane mode, it does not wait for the next alarm", () => find("rate")?.title?.startsWith("134.05 BDT"), 60);
+
 // Asleep, not charging, and without the permission to ignore the battery saver: the worst case.
 shell(`cmd deviceidle whitelist -${APP}; dumpsys battery unplug; input keyevent KEYCODE_SLEEP; dumpsys deviceidle enable all; dumpsys deviceidle force-idle deep`);
 await sleep(5000);
@@ -302,12 +311,20 @@ console.log(`  looked after ${looks().join(" and ")} seconds, and the phone is s
 check("and the alert arrives", find("loud_bell")?.title === "Target reached: 134.90 BDT", JSON.stringify(notices()));
 shell("dumpsys deviceidle unforce; dumpsys battery reset; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard");
 
-market.rate = 133.7;
-adb("reboot");
-await sleep(15000);
-adb("wait-for-device");
-await until("the phone starts again", () => shell("getprop sys.boot_completed").trim() === "1", 300);
-await until("and the app goes on by itself", () => find("rate")?.title?.startsWith("133.70 BDT"), 240);
+/** What the app itself had to say, and what went wrong in it. */
+const story = () => shell(`logcat -d | grep -E "P2PRateAlert|FATAL|cr_ChildProcess|cr_ChildProc|ActivityManager.*${APP}|WakeUp|ForegroundService.*${APP}" | tail -n 40 || true`);
+for (let i = 1; i <= RESTARTS; i++) {
+  const rate = (133.7 - i / 10).toFixed(2);
+  market.rate = Number(rate);
+  market.asked.length = 0;
+  adb("reboot");
+  await sleep(15000);
+  adb("wait-for-device");
+  await until("the phone starts again", () => shell("getprop sys.boot_completed").trim() === "1", 300);
+  if (await until("and the app goes on by itself", () => find("rate")?.title?.startsWith(`${rate} BDT`), 240)) continue;
+  console.log(`  notifications: ${JSON.stringify(notices())}\n  asked for the rate: ${market.asked.map((t) => new Date(t).toISOString().slice(11, 19)).join(", ")}\n${story()}`);
+  console.log(shell(`dumpsys activity services ${APP} | head -n 40; dumpsys alarm | grep -A 6 "${APP}" | head -n 20`));
+}
 
 // ---------------------------------------------------------------- The file people download
 
@@ -324,9 +341,10 @@ picture("10-released");
 console.log("  with the real Binance:", find("rate")?.title);
 
 const log = shell("logcat -d");
-check("no crash", !/FATAL EXCEPTION[^]*?p2pratealert/.test(log) && !new RegExp(`Fatal signal.*${APP.slice(-15)}`).test(log), log.match(/FATAL EXCEPTION[^]{0,1500}/)?.[0]);
+check("no crash", !/FATAL EXCEPTION.*\n.*Process: io\.github\.alamin0375\.p2pratealert/.test(log) && !new RegExp(`Fatal signal.*${APP.slice(-15)}`).test(log), log.match(/FATAL EXCEPTION[^]{0,1500}/)?.[0]);
 const complaints = log.split("\n").filter((line) => /chromium.*(CONSOLE|Uncaught)/.test(line) && /error|uncaught/i.test(line));
 check("no errors on the pages", !complaints.length, complaints.join("\n"));
 
+console.log(`  what the engine said: ${shell("logcat -d -s P2PRateAlert:*").trim()}`);
 console.log(failed ? `${failed} FAILED` : "ALL GOOD");
 process.exit(failed ? 1 : 0);

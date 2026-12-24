@@ -85,14 +85,17 @@ export class Local {
     if (!snoozed) this.show(entry, this.me.profile);
   }
 
-  /** The regular check of everything that is switched on. Alerts that only record the rate need fewer, unless somebody asked. */
+  /**
+   * The regular check of everything that is switched on. Alerts that only record the rate need fewer, unless
+   * somebody asked. Returns false if Binance did not answer.
+   */
   round(online = true, asked = false) {
     return this.inTurn(async (me) => {
       const on = me.watches.filter((w) => !w.paused);
       const due = [];
       for (const w of on) if (asked || !w.waiting || !((await this.history(w.spec)).checkedAt > this.now() - REST)) due.push(w);
+      const answered = !due.length || (await this.look(due));
       if (due.length) {
-        const answered = await this.look(due);
         // Without internet it is not Binance's fault, and this device's owner knows.
         if (answered || online) {
           const { down, tell } = outage(me.down, !answered, this.now());
@@ -102,6 +105,7 @@ export class Local {
       }
       await this.tidy(me);
       await this.save();
+      return answered;
     });
   }
 
