@@ -26,10 +26,7 @@ app = await startPage({
 });
 
 /** The phone calls these: when the app comes to the front, for the back button, and from a notification. */
-window.resumed = async () => {
-  if (!(app.watch?.view.checkedAt > Date.now() - 60e3)) await app.host.check().catch(() => {});
-  await app.refresh();
-};
+window.resumed = () => app.open();
 window.goBack = () => {
   if (app.editor) app.editor.close();
   else if (app.tab !== "home") app.go("home");
