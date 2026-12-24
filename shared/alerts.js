@@ -32,6 +32,15 @@ export function fmtSpan(lang, ms) {
 }
 
 /** "Better than 87% of the last 7 days", for what `rankOf` found. */
+/** Why there is no rate: nothing fits the filters, or Binance has nothing for this coin and currency. */
+export function noRateText(lang, { asset, fiat, payTypes, amount, unverified }, skipped = [], filtered = t(lang, "noneFits")) {
+  if (skipped.length || payTypes.length || amount) return filtered;
+  return t(lang, unverified ? "noneAtAll" : "noneVerified", { asset, fiat });
+}
+
+/** The best offer that Binance shows but that does not count here, unless they said so themselves. */
+export const alsoShown = (skipped) => skipped.find((o) => o.why !== "blocked");
+
 export function rankText(lang, { share, days, top }) {
   if (days < 2) return top ? t(lang, "rankTopDay") : t(lang, "rankDay", { n: Math.round(share * 100) });
   return top ? t(lang, "rankTop", { d: days }) : t(lang, "rank", { n: Math.round(share * 100), d: days });
@@ -134,13 +143,18 @@ function eventTitle(lang, entry, e) {
   }
 }
 
+/** Updates that are not about a rate. A server can be newer than the app, so there may be some it does not know. */
+const NEWS = { problem: "Problem", back: "Back", alone: "Alone", together: "Together" };
+
 /** { title, lines, offer } for one feed entry, in the reader's language and time zone. */
 export function describe(lang, zone, entry) {
-  if (entry.kind === "problem") return { title: t(lang, "alertProblem"), lines: [t(lang, entry.blind ? "lineBlind" : "lineProblem")], offer: [] };
-  if (entry.kind === "back") return { title: t(lang, "alertBack"), lines: [t(lang, "lineBack")], offer: [] };
   if (entry.kind === "test") {
     const kind = entry.call ? "Call" : entry.loud ? "" : "Quiet";
     return { title: t(lang, `alertTest${kind}`), lines: [t(lang, `lineTest${kind}`)], offer: [] };
+  }
+  if (!entry.events) {
+    const about = NEWS[entry.kind] ?? "News";
+    return { title: t(lang, `alert${about}`), lines: [t(lang, entry.blind ? "lineBlind" : `line${about}`)], offer: [] };
   }
   const { pair, offer, events, price } = entry;
   const lines = events.map((e) => eventLine(lang, zone, entry, e));

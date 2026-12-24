@@ -651,7 +651,7 @@ test("a server that Binance refuses knocks rarely, and the owner's device looks 
   assert.deepEqual(Object.keys(rates[0].spec).sort(), ["amount", "asset", "blocked", "fiat", "minFinish", "minOrders", "payTypes", "side", "unit", "unverified"], "only what is needed to look");
   const me = w.miniApp(OWNER);
   let state = await w.api("/api/state", undefined, me);
-  assert.deepEqual([state.watches[0].view.price, state.watches[0].view.error, state.cloud.blind], [133.9, null, { what: "http 403", fed: w.now }]);
+  assert.deepEqual([state.watches[0].view.price, state.watches[0].view.error, state.cloud.blind], [133.9, null, { what: "http 403", fed: w.now, help: true }]);
 
   w.now += 60e3;
   await w.help(OWNER, 134.02);
@@ -665,8 +665,9 @@ test("a server that Binance refuses knocks rarely, and the owner's device looks 
 test("nobody can feed rates to others, but the owner's device looks for everyone", async () => {
   const w = await refused();
   await w.type(2, "/start"); // the same filters as the owner
-  assert.deepEqual((await w.help(2, 150)).rates, []);
-  const { id, series } = w.watchOf(OWNER);
+  const { series } = w.watchOf(OWNER);
+  await w.help(2, 150);
+  assert.deepEqual([w.engine.series(w.watchOf(2).series).offers[0].price, w.engine.series(series).offers], [150, undefined], "what a friend's phone finds only reaches that friend");
   await w.api("/api/rates", { rates: [{ id: series, offers: [{ id: "x", trader: "Fake", merchant: true, price: 150, min: 1, max: 1e6, orders: 999, finish: 100, methods: [], methodIds: [] }] }] }, w.miniApp(2));
   assert.equal(w.engine.series(series).offers, undefined, "a false rate goes nowhere");
 
@@ -730,4 +731,65 @@ test("payment methods come from the owner's device too, so the form works in Tel
   assert.deepEqual((await w.api("/api/methods?fiat=BDT", undefined, me)).list, [{ id: "bKash", name: "bKash" }]);
   assert.deepEqual((await w.api("/api/wanted", undefined, me)).methods, []);
   assert.equal((await w.api("/api/preview", { spec: w.watchOf(OWNER).spec }, me)).error, "blind");
+});
+
+test("friends with the app get their alerts even while the owner's devices are off", async () => {
+  const w = await refused();
+  for (const id of [2, 3]) {
+    await w.type(id, "/start");
+    await w.type(id, "134");
+  }
+  await w.help(OWNER, 133.5);
+  const price = (id) => w.engine.series(w.watchOf(id).series).offers[0].price;
+  assert.deepEqual([price(2), price(3)], [133.5, 133.5], "one look serves everyone");
+  const needs = async (id) => (await w.api("/api/state", undefined, w.miniApp(id))).cloud.blind.help;
+  assert.deepEqual([await needs(OWNER), await needs(2)], [true, false], "so the phones of friends can rest");
+
+  // The owner's phone is off. Friend 2 has the app, friend 3 only Telegram.
+  w.sent.length = 0;
+  await w.pass(7);
+  assert.equal(await needs(2), true);
+  for (let i = 0; i < 12; i++) {
+    await w.help(2, i < 6 ? 133.6 : 134.1);
+    await w.pass(2);
+  }
+  const to = (id) => w.sent.filter((m) => m.to === id).map((m) => m.text.split("\n")[0]);
+  assert.deepEqual([price(2), price(3), price(OWNER)], [134.1, 133.5, 133.5]);
+  assert.deepEqual(to(2), ["<b>Target reached: 134.10 BDT</b>"], "friend 2 gets the alert, and nobody tells them that something is paused");
+  assert.deepEqual(to(3), ["<b>Rate alerts are paused</b>"], "friend 3 knows that nothing comes at the moment");
+
+  // The owner is back: one look serves everyone again, and in the end the server sees the rates itself.
+  await w.type(2, "/start");
+  assert.equal((await w.help(OWNER, 134.2)).rates.length, 1);
+  assert.equal(await needs(2), false);
+  await w.pass(1);
+  assert.deepEqual([price(3), w.feedOf(3)[0].kind], [134.2, "back"]);
+  w.refused = false;
+  await w.pass(12, 134.25);
+  assert.equal(new Set([OWNER, 2, 3].map((id) => w.watchOf(id).series)).size, 1, "all share one look again");
+  assert.equal(price(2), 134.25);
+});
+
+test("one phone keeps up with many friends, within the free plan", async () => {
+  const w = await refused();
+  for (let id = 10; id < 70; id++) {
+    await w.type(id, "/start");
+    const { id: watch, spec } = w.watchOf(id);
+    await w.api("/api/watch", { id: watch, spec: { ...spec, amount: id * 10 } }, w.miniApp(id));
+  }
+  const old = () => w.engine.db.all("SELECT COUNT(*) AS n FROM series WHERE good < ? AND id IN (SELECT series FROM watches)", w.now - 4 * 60e3)[0].n;
+  await w.help(OWNER, 133.5);
+  w.now += 120e3;
+  await w.help(OWNER, 133.5);
+  assert.equal(old(), 0, "everyone has a rate after two looks");
+  let saves = 0;
+  const { db } = w.engine;
+  const all = db.all;
+  db.all = (sql, ...values) => ((saves += /^UPDATE series/.test(sql) ? 1 : 0), all.call(db, sql, ...values));
+  for (let i = 0; i < 60; i++) {
+    w.now += 60e3; // a browser that looks every minute
+    await w.help(OWNER, 133.5);
+  }
+  assert.ok(saves * 24 < 95000, `${saves * 24} saved rows a day`);
+  assert.ok(old() === 0);
 });

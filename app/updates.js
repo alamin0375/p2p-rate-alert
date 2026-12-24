@@ -4,7 +4,10 @@ import { offerUrl } from "../shared/market.js";
 import { link } from "./controls.js";
 import { h, icon } from "./dom.js";
 
-const ICON = { near: "target", target: "target", loneTarget: "target", lone: "star", peak: "rising", drop: "falling", flat: "flat", problem: "warn", back: "check", test: "bell" };
+export const ICON = {
+  near: "target", target: "target", loneTarget: "target", lone: "star", peak: "rising", drop: "falling", flat: "flat",
+  problem: "warn", back: "check", alone: "warn", together: "check", test: "bell",
+};
 
 export function updates(app) {
   const { feed, seen, now, watches } = app.snap;
@@ -17,7 +20,7 @@ export function updates(app) {
   const row = (entry) => {
     const { title, lines, offer } = describe(app.lang, app.zone, entry);
     const buying = entry.pair?.side === "BUY";
-    const name = entry.kind === "peak" && buying ? "falling" : entry.kind === "drop" && buying ? "rising" : ICON[entry.kind];
+    const name = entry.kind === "peak" && buying ? "falling" : entry.kind === "drop" && buying ? "rising" : (ICON[entry.kind] ?? "bell");
     return h(
       "li",
       { class: `${entry.loud ? "loud" : "quiet"} ${entry.t > (app.freshSince ?? seen) ? "fresh" : ""}` },

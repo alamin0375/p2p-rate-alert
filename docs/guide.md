@@ -61,7 +61,7 @@ In the first days there is no history yet, so it compares with the rate right no
 
 **Rates** shows how things look right now:
 
-- **Best rate to sell** on the green card. This is the best offer that fits your filters. Below it you see how good that is, for example "Better than 87% of the last 7 days". Tap the pencil to change your target.
+- **Best rate to sell** on the green card. This is the best offer that fits your filters. Below it you see how good that is, for example "Better than 87% of the last 7 days", and if Binance shows a better one that doesn't count, why. Tap the pencil to change your target.
 - **Highest** and **Lowest** of the last 24 hours. The small number in the box is how far the rate is from there now.
 - What your amount is worth at this moment, and whether that is more or less than a day ago.
 - **Best time to sell**: the time of day when the rate is usually best. It needs three full days of checks before it can tell.
@@ -203,7 +203,7 @@ The first person who presses **Start** with the button from the setup page becom
 
 To give someone your exact settings, open **Alerts** and tap the share button on an alert. The link contains the filters and rules, but not your amount, its name, or the traders you blocked. It works for 90 days.
 
-The free Cloudflare plan is enough for you and dozens of friends. People with the same filters share one check. If there are very many different filters, the checks come a little less often by themselves, so you stay within the free plan.
+The free Cloudflare plan is enough for you and dozens of friends. People with the same filters share one check. If there are very many different filters, the checks come a little less often by themselves, so you stay within the free plan. Should it ever be used up, the server is silent until midnight UTC. Until then, the phones and browsers that are connected go on by themselves.
 
 Please tell the people you invite that you run the server. You see their Telegram names, and their alerts are stored in your Cloudflare account.
 
@@ -220,12 +220,18 @@ On the phone, important alerts then come through Telegram, so you don't get them
 ## Questions and answers
 
 **Binance shows a better rate than the app. Why?**
-The app counts verified merchants only. On Binance you see the same if you turn on the filter for verified merchants there, choose your payment method and enter your amount. Binance also puts promoted offers at the top. On the Rates screen, look under **Better-looking offers that don't count, and why**. Every offer there has its reason next to it.
+Look at the green card first: if a better offer doesn't count, it says why, for example because the trader finishes too few orders. You can change that in the filters. If it says nothing, the offer is from a trader who isn't verified, because the app counts verified merchants only. On Binance you see the same if you turn on the filter for verified merchants there, choose your payment method and enter your amount. Rates also change within seconds, and the app looks every minute or two.
+
+**"Binance has no offers in my currency."**
+Then it isn't your filters: Binance itself lists nothing for this coin and currency. In some countries, P2P isn't available. Choose another currency, or look whether **Include others** finds something.
 
 **The bot says that Binance doesn't answer this server.**
-Binance doesn't answer requests from every place, and some of Cloudflare's servers are refused. Your phone and your browser are ordinary visitors, so they get an answer. [Connect one of them](#connect-the-app-or-the-extension-to-a-bot) and keep it running: it looks at the rates and passes them on, and the bot sends the alerts as usual. If the bot is yours, your device does that for your friends' alerts too. The bot tries again every ten minutes and goes on alone as soon as Binance answers. `/stats` shows how things stand.
+Binance doesn't answer requests from every place, and some of Cloudflare's servers are refused. Your phone and your browser are ordinary visitors, so they get an answer. [Connect one of them](#connect-the-app-or-the-extension-to-a-bot) and keep it running: it looks at the rates and passes them on, and the bot sends the alerts as usual. If the bot is yours, your device does that for your friends' alerts too. While all of yours are off, friends who have the app or the extension still get their alerts, because their own device looks for them. Friends who only use Telegram hear that the alerts are paused. The bot tries again every ten minutes and goes on alone as soon as Binance answers. `/stats` shows how things stand.
 
 If you want alerts without any device of yours, run the server on a computer that stays on, at home for example. [This is how](../README.md#alerts-day-and-night), at the end of that part.
+
+**The app says that my alert server isn't answering.**
+The server was deleted, or its free plan is used up for today. After ten minutes without an answer, the app and the extension go on by themselves: same alerts, but they come on this device and not on Telegram. When the server answers again, they go back to it and take along what you changed. If it is gone for good, press **Disconnect** in Settings.
 
 **My target was 134 and Binance showed 134 for a moment, but I got no alert.**
 The app looks every minute or two. An offer that comes and goes in between can't be seen. An offer far above all others must also still be there at the next check, because most of those are bait.
@@ -246,7 +252,7 @@ Click **Send an important alert** in Settings. If nothing appears, allow notific
 Open the address of the server in a browser. If it shows the setup page, the bot isn't connected yet, so paste your token there. If you see the normal page, press **Start** in the bot again.
 
 **I got the message "Rate alerts are paused".**
-Binance hasn't answered for ten minutes. The app keeps trying and tells you when it works again. You don't need to do anything.
+Nobody could see the rate for a while. The message says why. Either Binance itself doesn't answer: then you don't need to do anything, and you hear when it works again. Or Binance refuses the server and no phone or browser was on to look: then open yours.
 
 **My token got out.**
 Send `/revoke` to [@BotFather](https://t.me/BotFather), then open `https://<your address>/setup.html` and paste the new token. Nothing else changes.

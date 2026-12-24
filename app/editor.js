@@ -1,6 +1,6 @@
 // The form to change an alert, or to make a new one.
 import { COINS, DEFAULT_SPEC, HOUR, auto, sameMarket } from "../shared/core.js";
-import { fmtGap, fmtRate, fmtSpan, targetFrom, watchTitle } from "../shared/alerts.js";
+import { fmtGap, fmtRate, fmtSpan, noRateText, targetFrom, watchTitle } from "../shared/alerts.js";
 import { button, card, choice, field, link, number, round, select, toggle } from "./controls.js";
 import { h, icon } from "./dom.js";
 import { outlook } from "./outlook.js";
@@ -266,7 +266,7 @@ export class Editor {
       this.best = best?.price;
       content = best
         ? [h("span", {}, this.t("previewBest")), h("b", {}, `${fmtRate(best.price)} ${this.spec.fiat}`), h("span", {}, best.trader), skipped[0] && h("small", {}, this.t("previewSkipped", { rate: fmtRate(skipped[0].price), why: this.app.why(this.spec, skipped[0]) }))]
-        : [icon("warn"), h("span", {}, this.t("previewNone"))];
+        : [icon("warn"), h("span", {}, noRateText(this.app.lang, this.spec, skipped, this.t("previewNone")))];
     } catch (e) {
       content = [icon("warn"), h("span", {}, this.app.explain(e))];
     }

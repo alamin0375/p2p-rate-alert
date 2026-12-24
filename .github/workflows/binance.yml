@@ -1,0 +1,25 @@
+# Once a day: does the app still find what Binance itself lists? If not, this fails, and GitHub sends an
+# e-mail about it. GitHub pauses this after 60 days without a change in the repository.
+name: Binance
+
+on:
+  schedule:
+    - cron: "23 9 * * *"
+  push:
+    branches: [main]
+    paths: ["shared/market.js", "scripts/compare.mjs", ".github/workflows/binance.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm run compare

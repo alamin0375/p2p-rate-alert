@@ -48,3 +48,40 @@ export async function moveAlerts(cloud, mine) {
   const { lang, zone, quiet } = mine.me;
   return cloud("POST", "/profile", { lang, zone, quiet });
 }
+
+/** Is the server gone or broken? Any other problem is an answer from it. */
+export const isSilent = (problem) => problem.code === "offline" || problem.code === "broken";
+
+/** What a person can change about an alert. */
+const settled = ({ spec, paused, waiting, snooze }) => JSON.stringify([cleanSpec(spec), paused, waiting, snooze]);
+const manners = ({ lang, zone, quiet }) => ({ lang, zone, quiet });
+
+/**
+ * After the server was silent for a while: passes on what was changed on this device in the meantime.
+ * `before` is what the server knew back then, `theirs` what it knows now. If the connection breaks in between,
+ * this can simply be done again.
+ */
+export async function passOn(cloud, before, mine, theirs) {
+  const change = (path, body) =>
+    cloud("POST", path, body).catch((e) => {
+      if (isSilent(e)) throw e;
+      return null; // it does not want this one, for example because there are too many alerts
+    });
+  if (JSON.stringify(manners(mine.me)) !== JSON.stringify(manners(before.me))) await change("/profile", manners(mine.me));
+  for (const watch of mine.watches) {
+    const { id, spec, paused, waiting, snooze } = watch;
+    const old = before.watches.find((w) => w.id === id);
+    let there = theirs.watches.find((w) => (old ? w.id === id : same(w.spec, spec)));
+    if (old && (!there || settled(old) === settled(watch))) continue;
+    if (!there || !same(there.spec, spec)) {
+      const answer = await change("/watch", { id: there?.id, spec });
+      there = answer?.watches.find((w) => w.id === answer.id);
+      if (!there) continue;
+    }
+    if (spec.when === "ready" && waiting !== there.waiting) await change(waiting ? "/watch/done" : "/watch/ready", { id: there.id });
+    if (paused !== there.paused) await change("/watch/pause", { id: there.id, paused });
+    if (snooze !== there.snooze && !paused) await change("/watch/snooze", { id: there.id, ms: Math.max(snooze - Date.now(), 0) });
+  }
+  const gone = before.watches.filter(({ id }) => !mine.watches.some((w) => w.id === id) && theirs.watches.some((w) => w.id === id));
+  for (const { id } of gone) await change("/watch/delete", { id });
+}

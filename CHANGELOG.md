@@ -1,5 +1,20 @@
 # What's new
 
+## 2.3.0
+
+**Made for sharing**
+- If your bot's server ever stops answering, the app and the extension go on by themselves after ten minutes, with the same alerts, and tell you. They go back when the server is there again.
+- When Binance refuses the server and your own phone and browser are off, friends who have the app or the extension still get their alerts. Their device looks at the rates for them.
+- One phone keeps up with many friends: it looks at up to 40 different filters at a time.
+
+**No more guessing why Binance shows something else**
+- If Binance shows a better rate that doesn't count, the green card says so and why.
+- If Binance has no offers at all for a coin and currency, the app says that, instead of blaming your filters.
+
+**Checked before it reaches you**
+- Cloudflare tests every new version of the server before it goes live. If a test fails, the bot goes on with the version it has.
+- Once a day, GitHub compares the app with the real Binance and reports any difference.
+
 ## 2.2.0
 
 **Only verified merchants**

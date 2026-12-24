@@ -1,6 +1,6 @@
 // The Rates screen.
 import { DOLLARS, auto } from "../shared/core.js";
-import { amountText, fmtCoin, fmtGap, fmtMoney, fmtRate, fmtSpan, fmtTime, partOfDay, partStart, rankText, watchTitle, worth } from "../shared/alerts.js";
+import { alsoShown, amountText, fmtCoin, fmtGap, fmtMoney, fmtRate, fmtSpan, fmtTime, noRateText, partOfDay, partStart, rankText, watchTitle, worth } from "../shared/alerts.js";
 import { marketUrl, offerUrl } from "../shared/market.js";
 import { chartTable, dayChart, rateChart } from "./chart.js";
 import { button, choice, link, number, pill, round } from "./controls.js";
@@ -29,6 +29,7 @@ export function home(app) {
         pill(watches.map((w) => [w.id, watchTitle(app.lang, w.spec)]), watch.id, (id) => ((app.selected = id), app.render(true)), app.t("whichAlert")),
       round("filter", app.t("editFilters"), () => edit(app, watch)),
     ),
+    app.snap.alone && app.banner(app.t("aloneBanner")),
     needsHelp ? app.banner(app.t("blindBanner")) : view.error && app.banner(app.t("binanceDown")),
     app.host.phone && permissions(app),
     h("div", { class: "home" }, hero(app, watch), extremes(app, watch), money(app, watch), history(app, watch), bestTime(app, watch), offers(app, watch)),
@@ -49,6 +50,7 @@ function hero(app, watch) {
   const { spec, view, paused, snooze, waiting } = watch;
   const sell = spec.side === "SELL";
   const rate = view.price ? fmtRate(view.price) : "–";
+  const other = view.price && alsoShown(view.skipped);
   const form = app.form?.id === watch.id && app.form.waiting === Boolean(waiting) && app.form.parts;
   return h(
     "section",
@@ -56,7 +58,8 @@ function hero(app, watch) {
     h("header", {}, h("span", {}, app.t(sell ? "heroSell" : "heroBuy")), icon(sell ? "rising" : "falling")),
     h("p", { class: "big", style: `--chars: ${Math.max(rate.length, 6)}` }, rate, " ", h("small", {}, spec.fiat)),
     view.rank && h("p", { class: "rank" }, rankText(app.lang, view.rank)),
-    !view.price && view.checkedAt && h("p", {}, app.t("nothingFits")),
+    other && h("p", { class: "rank" }, app.t("alsoShown", { rate: fmtRate(other.price), why: app.why(spec, other) })),
+    !view.price && view.checkedAt && h("p", {}, noRateText(app.lang, spec, view.skipped)),
     paused
       ? h("div", { class: "goalrow" }, h("p", {}, app.t("isPaused")), button(app.t("resume"), () => app.send("/watch/pause", { id: watch.id, paused: false }), { kind: "ghost" }))
       : waiting
@@ -247,8 +250,8 @@ function money(app, watch) {
 }
 
 /** Is the rate moving, or has it been about the same for a while? */
-function movement(app, { spec, view: { price, day, flatFor } }) {
-  if (!price) return app.t("notChecked");
+function movement(app, { spec, view: { price, day, flatFor, checkedAt } }) {
+  if (!price) return app.t(checkedAt ? "noRateNow" : "notChecked");
   if (flatFor >= 30 * 60e3) return app.t("stillFor", { time: fmtSpan(app.lang, flatFor), band: fmtGap(spec.rules.flat.band ?? auto("band", price), price), fiat: spec.fiat });
   if (app.snap.now - day.since < 60 * 60e3) return app.t("watchingSince", { time: fmtTime(app.lang, app.zone, day.since, app.snap.now) });
   return app.t("moving");
@@ -352,7 +355,7 @@ function offers(app, watch) {
       "table",
       {},
       h("thead", {}, h("tr", {}, heads.map((x) => h("th", { scope: "col" }, app.t(x))))),
-      h("tbody", {}, view.offers.length ? view.offers.map((o) => row(o)) : h("tr", {}, h("td", { colSpan: 6, class: "none" }, view.checkedAt ? app.t("nothingFits") : app.t("notChecked")))),
+      h("tbody", {}, view.offers.length ? view.offers.map((o) => row(o)) : h("tr", {}, h("td", { colSpan: 6, class: "none" }, view.checkedAt ? noRateText(app.lang, spec, view.skipped) : app.t("notChecked")))),
       view.skipped.length > 0 && h("tbody", {}, h("tr", { class: "divider" }, h("th", { colSpan: 6, scope: "colgroup" }, app.t("skippedTitle"))), view.skipped.map((o) => row(o, true))),
     ),
   );

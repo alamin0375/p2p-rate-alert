@@ -1,7 +1,7 @@
 // The Telegram conversation. Works on its own by just sending a rate, so people
 // you share the bot with never have to open the app.
 import { HOUR, MAX_WATCHES, SpecError, auto, chanceOf, viewOf } from "../shared/core.js";
-import { chanceText, fmtGap, fmtMoney, fmtRate, fmtSpan, partOfDay, rankText, ruleTexts, sightText, targetFrom, watchTitle, worth } from "../shared/alerts.js";
+import { alsoShown, chanceText, fmtGap, fmtMoney, fmtRate, fmtSpan, noRateText, partOfDay, rankText, ruleTexts, sightText, targetFrom, watchTitle, worth } from "../shared/alerts.js";
 import { marketUrl, offerUrl } from "../shared/market.js";
 import { t } from "../shared/words.js";
 import { ApiError, FRESH } from "./engine.js";
@@ -76,10 +76,10 @@ export async function shareLink(engine, watch) {
 
 // ---------------------------------------------------------------- What it says
 
-const nowLine = (lang, spec, price) =>
+const nowLine = (lang, spec, price, skipped) =>
   price
     ? t(lang, spec.side === "SELL" ? "botNowSell" : "botNowBuy", { asset: spec.asset, rate: `<b>${fmtRate(price)}`, fiat: `${spec.fiat}</b>` })
-    : t(lang, "botNoRate");
+    : noRateText(lang, spec, skipped);
 
 /** An example target a little better than the current rate. */
 const example = (spec, price) => {
@@ -90,13 +90,14 @@ const example = (spec, price) => {
 
 async function hello(engine, user, watch) {
   const { lang } = user.profile;
-  const price = (await engine.refresh(watch)).offers?.[0]?.price;
+  const { offers, skipped } = await engine.refresh(watch);
+  const price = offers?.[0]?.price;
   await engine.say(
     user.id,
     message(
       [
         esc(t(lang, "botHello", { name: user.name })),
-        price || !engine.blind ? nowLine(lang, watch.spec, price) : t(lang, "botBlind"),
+        price || !engine.blind ? nowLine(lang, watch.spec, price, skipped) : t(lang, "botBlind"),
         t(lang, "botHowTarget", { example: example(watch.spec, price) }),
         t(lang, "botAlso"),
       ].join("\n\n"),
@@ -111,8 +112,10 @@ const helpWanted = (engine, lang, series) => (engine.blind && !(series.checkedAt
 /** The best rate and what to make of it, line by line. */
 function overview(engine, user, { spec }, series) {
   const { lang, zone } = user.profile;
-  const { price, rank, day, hours, checkedAt } = viewOf(spec, series, zone, engine.now());
-  const lines = checkedAt || !engine.blind ? [nowLine(lang, spec, price)] : [];
+  const { price, rank, day, hours, checkedAt, skipped } = viewOf(spec, series, zone, engine.now());
+  const lines = checkedAt || !engine.blind ? [nowLine(lang, spec, price, skipped)] : [];
+  const other = price && alsoShown(skipped);
+  if (other) lines.push(t(lang, "botSkipped", { rate: fmtRate(other.price) }));
   if (rank) lines.push(rankText(lang, rank));
   if (day) lines.push(t(lang, "botDay", { hi: fmtRate(day.hi), lo: fmtRate(day.lo) }));
   if (hours.gains) lines.push(t(lang, "botBestTime", { time: partOfDay(lang, hours.best) }));

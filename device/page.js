@@ -89,7 +89,7 @@ async function attempt(app, event, path, body) {
 function connected(app, { link: { bot } }) {
   return card(
     app.t("connTitle"),
-    h("p", {}, h("b", {}, app.t("connOn", { bot })), " ", app.t(app.helped ? "connHelped" : "connOnHint")),
+    h("p", {}, h("b", {}, app.t("connOn", { bot })), " ", app.t(app.snap.alone ? "connAlone" : app.helped ? "connHelped" : "connOnHint")),
     h("div", { class: "row" }, link(app.t("landStart"), `https://t.me/${bot}`, { kind: "btn primary" }), button(app.t("disconnect"), (e) => attempt(app, e, "/disconnect"), { kind: "outline" })),
   );
 }

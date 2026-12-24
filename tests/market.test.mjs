@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_SPEC, cleanSpec } from "../shared/core.js";
 import { Market, marketUrl } from "../shared/market.js";
-import { describe, entryFrom, fmtSpan, worth } from "../shared/alerts.js";
+import { compare } from "../scripts/compare.mjs";
+import { alsoShown, describe, entryFrom, fmtSpan, noRateText, worth } from "../shared/alerts.js";
 import { WORDS } from "../shared/words.js";
 
 const spec = (extra = {}) => cleanSpec({ ...DEFAULT_SPEC, minFinish: 0, minOrders: 0, ...extra });
@@ -145,4 +146,27 @@ test("alerts read well", () => {
   assert.match(say("bn", [{ kind: "near", target: 134, gap: 0.03 }]).lines[0], /134\.00 থেকে মাত্র 0\.03 কম/);
   assert.equal(fmtSpan("en", 3.5 * 3600e3), "3\u00a0h\u00a030\u00a0min");
   assert.equal(worth({ amount: 10000, unit: "fiat", asset: "USDT", fiat: "BDT" }, 134).text, "10,000 BDT = 74.63 USDT");
+});
+
+test("the daily comparison notices when the app and Binance differ", async () => {
+  const ads = (list) => Response.json({ code: "000000", data: list });
+  const [good, better, stranger] = [item(133.5), item(134), item(135, { type: "user" })];
+  const look = (answer) => compare({ fiat: "BDT", side: "SELL" }, async (url, init) => answer(JSON.parse(init.body)));
+  const honest = ({ publisherType }) => ads(publisherType ? [better, good] : [stranger, better, good]);
+  assert.deepEqual(await look(honest), { app: 134, binance: 134, problem: null });
+  const rare = item(136, { orders: 3 });
+  assert.deepEqual(await look(({ publisherType }) => ads(publisherType ? [rare, better] : [rare, stranger, better])), { app: 134, binance: 136, problem: null }, "the app says why it doesn't count");
+  assert.match((await look(() => ads([stranger, better]))).problem, /lets others through/);
+  assert.match((await look(({ publisherType }) => ads(publisherType ? [good] : [better, good]))).problem, /leaves some out/);
+  assert.match((await look(() => ads([]))).problem, /no verified merchants/);
+  await assert.rejects(look(() => new Response("", { status: 403 })), { message: "http 403" });
+});
+
+test("without a rate, people hear whether it is their filters or Binance has nothing", () => {
+  const text = (extra, skipped) => noRateText("en", spec({ fiat: "NGN", ...extra }), skipped);
+  assert.equal(text(), "Binance has no USDT offers from verified merchants in NGN right now.");
+  assert.equal(text({ unverified: true }), "Binance has no USDT offers in NGN right now.");
+  assert.equal(text({ amount: 500 }), "No offer fits your filters right now.");
+  assert.equal(text({}, [{ why: "finish" }]), "No offer fits your filters right now.");
+  assert.equal(alsoShown([{ why: "blocked", price: 9 }, { why: "orders", price: 8 }]).price, 8);
 });

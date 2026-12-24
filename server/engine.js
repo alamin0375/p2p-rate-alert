@@ -27,10 +27,10 @@ const SAVES_PER_WATCH = 40; // what the messages of one alert cost on a busy day
 // Binance does not answer every server. One that is refused only asks again now and then, and until then the
 // phones and browsers of its people look at the rates for it: as ordinary visitors, they are welcome there.
 const KNOCK = 10 * 60e3;
-const refusal = (error) => /^(http (401|403|451)|unreadable)$/.test(error);
 const TROUBLE = 3 * 60e3; // after any other problem of this length they try to help too
 export const FRESH = 6 * 60e3; // rates younger than this are good enough, whoever looked them up
-const LOOKS = 12; // that many at a time
+const LOOKS = 40; // that many at a time
+const SILENT = 20 * 60e3; // without rates for this long, people hear about it. A friend's phone may need ten minutes to notice that it can help.
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS config (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;
@@ -46,7 +46,9 @@ CREATE TABLE IF NOT EXISTS users (
   created INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS series (   -- one price history per set of filters, shared by everyone who uses it
-  id INTEGER PRIMARY KEY, key TEXT NOT NULL, spec TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}', checked INTEGER NOT NULL DEFAULT 0
+  id INTEGER PRIMARY KEY, key TEXT NOT NULL, spec TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}',
+  checked INTEGER NOT NULL DEFAULT 0, -- the last try
+  good INTEGER NOT NULL DEFAULT 0     -- the last rate
 );
 CREATE TABLE IF NOT EXISTS watches (
   id INTEGER PRIMARY KEY, user INTEGER NOT NULL, series INTEGER NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL DEFAULT '{}',
@@ -84,6 +86,7 @@ const ADDED = [
   ["watches", "waiting", "INTEGER NOT NULL DEFAULT 0"],
   ["users", "username", "TEXT"],
   ["users", "calls", "INTEGER NOT NULL DEFAULT 0"],
+  ["series", "good", "INTEGER NOT NULL DEFAULT 0", "UPDATE series SET good = checked"],
 ];
 
 export class Engine {
@@ -97,8 +100,8 @@ export class Engine {
     this.sending = Promise.resolve();
     this.hits = new Map();
     db.exec(SCHEMA);
-    for (const [table, column, type] of ADDED) {
-      if (!db.all(`PRAGMA table_info(${table})`).some((x) => x.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    for (const [table, column, type, then = ""] of ADDED) {
+      if (!db.all(`PRAGMA table_info(${table})`).some((x) => x.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}; ${then}`);
     }
     if (!this.config("verified")) {
       // Until version 2.1, offers from everyone counted. Saving each alert again makes it follow verified merchants only.
@@ -363,8 +366,8 @@ export class Engine {
   // -------------------------------------------------------------- When Binance refuses this server
 
   /**
-   * Set while this server cannot see any rates itself: { since, what, refused, tried, fed }, with what came
-   * back at the last try, and when the last rates came from someone's device.
+   * Set while this server cannot see any rates itself: { since, what, refused, tried, fed, owner }, with what
+   * came back at the last try, and when the last rates came from anyone's device and from the owner's.
    */
   get blind() {
     return this.config("blind") ?? null;
@@ -381,9 +384,12 @@ export class Engine {
     const now = this.now();
     const answers = results.filter((r) => r.error !== "budget");
     if (!answers.length) return;
-    if (answers.some((r) => r.found)) return blind ? this.setConfig("blind", null) : undefined;
+    if (answers.some((r) => r.found)) {
+      if (blind) this.setConfig("blind", null);
+      return blind && this.share();
+    }
     const what = answers[0].error;
-    const refused = refusal(what);
+    const refused = /^(http (401|403|451)|unreadable)$/.test(what);
     if (blind || refused || this.config("down")?.since < now - TROUBLE) this.setConfig("blind", { since: now, fed: 0, ...blind, what, refused, tried: now });
   }
 
@@ -392,25 +398,68 @@ export class Engine {
     return this.isOwner(userId) || !this.one("SELECT 1 FROM watches WHERE series = ? AND user <> ? LIMIT 1", series, userId);
   }
 
+  /** The time between two looks at each of so many rates, so that saving them all fits into the free plan. */
+  pace(count) {
+    const saves = Math.max(SAVES_PER_DAY - SAVES_PER_WATCH * this.active.size, SAVES_PER_DAY / 4);
+    return Math.max(TICK, ((count + 2) * 24 * HOUR) / saves);
+  }
+
+  /**
+   * Do devices of this person have to look often? The owner's do. The others only if the owner's are off,
+   * so that a bot with many people does not get too many requests.
+   */
+  needs(userId) {
+    const { blind } = this;
+    return Boolean(blind) && (this.isOwner(userId) || !(blind.owner > this.now() - FRESH));
+  }
+
   /** What this person's phone or browser should look up now: for their own alerts, the owner's for everyone. */
   wanted(userId, asked = false) {
     if (!this.blind) return { rates: [], methods: [] };
     const now = this.now();
     const all = this.isOwner(userId);
+    if (all) this.share();
     const pauses = new Map();
+    const pace = this.pace(new Set([...this.active.values()].map((w) => w.series)).size);
+    const often = pace > TICK ? pace - 2e3 : TICK - 15e3; // devices are not that punctual
     for (const { series, user, waiting } of this.active.values()) {
       if (user !== userId && !all) continue;
-      const pause = asked && user === userId ? 10e3 : waiting ? REST - 10e3 : TICK - 15e3;
+      const pause = asked && user === userId ? 10e3 : waiting ? Math.max(REST - 10e3, often) : often;
       pauses.set(series, Math.min(pause, pauses.get(series) ?? pause));
     }
-    const rows = [...pauses].map(([id, pause]) => ({ pause, ...this.one("SELECT id, spec, checked FROM series WHERE id = ?", id) }));
-    const rates = rows
-      .filter((row) => row.checked <= now - row.pause && this.mayTell(userId, row.id))
-      .sort((a, b) => a.checked - b.checked)
-      .slice(0, LOOKS)
-      .map(({ id, spec }) => ({ id, spec: filtersOf(readSpec(spec)) }));
+    const rates = [];
+    const rows = [...pauses].map(([id, pause]) => ({ pause, ...this.one("SELECT id, spec, good FROM series WHERE id = ?", id) }));
+    for (const row of rows.sort((a, b) => a.good - b.good)) {
+      const mine = this.mayTell(userId, row.id);
+      // The owner's device looks at what several people follow. If it has not for a while, this one looks for its own person.
+      if (rates.length >= LOOKS || row.good > now - (mine ? row.pause : asked ? 2.5 * TICK : FRESH)) continue;
+      rates.push({ id: mine ? row.id : this.copy(userId, row.id), spec: filtersOf(readSpec(row.spec)) });
+    }
     const fiats = all ? [...new Set([...this.active.values()].map((w) => w.spec.fiat))] : [];
     return { rates, methods: fiats.filter((fiat) => !(this.config(`methods ${fiat}`)?.at > now - 7 * 24 * HOUR)).slice(0, 3) };
+  }
+
+  /** The same rates, but only for one person, whose device can then fill them without changing what others see. */
+  copy(userId, id) {
+    const { key, spec, data } = this.one("SELECT key, spec, data FROM series WHERE id = ?", id);
+    const own = `${key} ${userId}`;
+    this.db.all("DELETE FROM series WHERE key = ? AND id NOT IN (SELECT series FROM watches)", own); // from an earlier time
+    const { id: mine } = this.one("SELECT id FROM series WHERE key = ?", own) ?? this.one("INSERT INTO series (key, spec, data) VALUES (?, ?, ?) RETURNING id", own, spec, data);
+    this.db.all("UPDATE watches SET series = ? WHERE user = ? AND series = ?", mine, userId, id);
+    this.reload(userId);
+    return mine;
+  }
+
+  /** Once this server or the owner's device sees the rates again, everyone with the same filters shares them, as before. */
+  share() {
+    for (const { id, key } of this.db.all("SELECT id, key FROM series")) {
+      const [, common, user] = key.match(/^(\[.*\]) (\d+)$/s) ?? [];
+      if (!common) continue;
+      const all = this.one("SELECT id FROM series WHERE key = ?", common);
+      if (all) this.db.all("UPDATE watches SET series = ? WHERE series = ?", all.id, id);
+      else this.db.all("UPDATE series SET key = ? WHERE id = ?", common, id);
+      this.reload(Number(user));
+    }
   }
 
   /** Takes what somebody's phone or browser looked up. */
@@ -425,7 +474,7 @@ export class Engine {
     }
     if (results.length) {
       this.apply(results, now);
-      this.setConfig("blind", { ...blind, fed: now });
+      this.setConfig("blind", { ...blind, fed: now, ...(this.isOwner(userId) && { owner: now }) });
     }
     if (!this.isOwner(userId) || typeof methods !== "object") return;
     for (const [fiat, found] of Object.entries(methods ?? {}).slice(0, 3)) {
@@ -444,8 +493,7 @@ export class Engine {
     for (const { row, found, error } of results) {
       const before = this.series(row.id);
       const step = found ? applyOffers(before, found, followers.get(row.id) ?? [], now) : { series: { ...before, error }, results: [] };
-      // Being refused is no look at the rate, so a device does not have to wait for the next one.
-      this.db.all("UPDATE series SET data = ?, checked = ? WHERE id = ?", JSON.stringify(step.series), refusal(error) ? row.checked : started, row.id);
+      this.db.all("UPDATE series SET data = ?, checked = ?, good = CASE WHEN ? THEN ? ELSE good END WHERE id = ?", JSON.stringify(step.series), started, found ? 1 : 0, now, row.id);
       for (const { watch, state, entries } of step.results) {
         const text = JSON.stringify(state);
         if (text !== JSON.stringify(watch.state)) this.db.all("UPDATE watches SET state = ? WHERE id = ?", text, watch.id);
@@ -457,19 +505,44 @@ export class Engine {
 
   /** Tells people once if Binance has been unreachable for a while, and again when it is back. */
   watchBinance(results) {
-    const { blind } = this;
     const tried = results.filter((r) => r.error !== "budget");
-    if (!tried.length && !blind) return;
+    if (!tried.length || this.blind) return;
     const before = this.config("down") ?? null;
-    const { down, tell } = outage(before, blind ? !(blind.fed > this.now() - FRESH) : tried.every((r) => r.error), this.now());
+    const { down, tell } = outage(before, tried.every((r) => r.error), this.now());
     if (before || down) this.setConfig("down", down);
     if (!tell) return;
-    // Someone who switches their computer off every evening knows after the first time.
-    const loud = tell === "problem" && !(blind?.refused && this.config("blindTold"));
-    if (blind?.refused && loud) this.setConfig("blindTold", true);
     for (const user of new Set([...this.active.values()].filter((w) => !w.waiting).map((w) => w.user))) {
-      this.notify(user, { t: this.now(), kind: tell, loud, ...(blind?.refused && { blind: true }) });
+      this.notify(user, { t: this.now(), kind: tell, loud: tell === "problem" });
     }
+  }
+
+  /**
+   * The same for a server that depends on phones and browsers. Some people may have rates while others have
+   * none, so each of them hears about their own alerts: loudly the first time, and after that only in the
+   * list of updates, because someone who switches their computer off every evening knows.
+   */
+  watchHelp() {
+    const { blind } = this;
+    const known = this.config("silent") ?? {};
+    if (!blind && !Object.values(known).some((x) => x.now)) return;
+    const now = this.now();
+    const good = new Map(this.db.all("SELECT id, good FROM series").map((x) => [x.id, x.good]));
+    const latest = new Map();
+    for (const { user, series, waiting } of this.active.values()) if (!waiting) latest.set(user, Math.max(latest.get(user) ?? 0, good.get(series) ?? 0));
+    let changed = false;
+    for (const [user, at] of latest) {
+      const { now: silent = false, before = false } = known[user] ?? {};
+      const since = Math.max(at, this.user(user).created, blind?.since ?? 0);
+      if (!silent && since <= now - SILENT) {
+        known[user] = { now: true, before: true };
+        this.notify(user, { t: now, kind: "problem", loud: !before, ...(blind?.refused && { blind: true }) });
+      } else if (silent && at > now - FRESH) {
+        known[user] = { now: false, before };
+        this.notify(user, { t: now, kind: "back", loud: false });
+      } else continue;
+      changed = true;
+    }
+    if (changed) this.setConfig("silent", known);
   }
 
   /** One round. Always asks to be woken again, whatever happens. */
@@ -481,13 +554,13 @@ export class Engine {
       for (const { series, waiting } of this.active.values()) wanted.set(series, wanted.get(series) || !waiting);
       const rows = this.db.all("SELECT id, spec, checked FROM series ORDER BY checked").filter((r) => wanted.has(r.id));
       if (rows.length) {
-        const saves = Math.max(SAVES_PER_DAY - SAVES_PER_WATCH * this.active.size, SAVES_PER_DAY / 4);
-        const pause = Math.max(TICK, ((rows.length + 2) * 24 * HOUR) / saves);
+        const pause = this.pace(rows.length);
         const { blind } = this;
         const one = this.tooEarly ? [] : rows.slice(0, 1);
         const due = blind ? one : rows.filter((r) => r.checked <= start - (wanted.get(r.id) ? pause : Math.max(pause, REST)) + 5000);
         const results = await this.check(due, RATE_REQUESTS);
         this.watchBinance(results);
+        this.watchHelp();
         const goOn = results.some((r) => r.error === "budget") || (blind && !this.blind);
         next = goOn ? start : start + pause;
       }

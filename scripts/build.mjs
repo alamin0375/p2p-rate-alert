@@ -1,12 +1,24 @@
 // Packs the web app into dist/files.js, where the server reads it from.
 //
 //   npm run build
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { read, root } from "./files.mjs";
 
 const dist = join(root, "dist");
+
+// Connected to GitHub, Cloudflare takes every change live by itself. So there it has to pass the tests first:
+// if one fails, nothing is published, and the bot goes on with the version it has.
+if (process.env.WORKERS_CI) {
+  const tests = (await readdir(join(root, "tests"))).filter((name) => name.endsWith(".test.mjs") && name !== "download.test.mjs");
+  const { status } = spawnSync(process.execPath, ["--test", "--test-reporter=dot", ...tests.map((name) => join("tests", name))], { cwd: root, stdio: "inherit", env: { ...process.env, WORKERS_CI: "" } });
+  if (status !== 0) {
+    console.error("A test failed, so this version does not go live.");
+    process.exit(1);
+  }
+}
 
 const TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".txt": "text/plain; charset=utf-8",

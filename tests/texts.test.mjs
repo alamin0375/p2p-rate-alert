@@ -2,7 +2,11 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
+import { ICONS } from "../app/icons.js";
 import { TEXTS } from "../app/texts.js";
+import { ICON } from "../app/updates.js";
+import { describe } from "../shared/alerts.js";
+import { RULE_OF } from "../shared/core.js";
 import { COLORS } from "../app/prefs.js";
 import { SOUNDS } from "../app/sounds.js";
 import { VERSION } from "../app/version.js";
@@ -45,4 +49,17 @@ test("every problem the server or the extension can report has words", () => {
 test("the version is the same everywhere", () => {
   assert.equal(JSON.parse(read("manifest.json")).version, VERSION);
   assert.equal(JSON.parse(read("package.json")).version, VERSION);
+});
+
+test("every kind of update has words and an icon, also one from a newer server", () => {
+  const sources = ["shared/core.js", "shared/step.js", "server/engine.js", "server/api.js", "device/keeper.js", "device/local.js"].map(read).join("\n");
+  const kinds = new Set([...Object.keys(RULE_OF), ...[...sources.matchAll(/kind: "(\w+)"/g)].map((m) => m[1])]);
+  assert.ok(kinds.has("alone") && kinds.has("test"));
+  for (const kind of kinds) assert.ok(ICONS[ICON[kind]], kind);
+  for (const kind of ["problem", "back", "alone", "together", "test", "fromTheFuture"]) {
+    for (const lang of ["en", "bn"]) {
+      const { title, lines } = describe(lang, "Asia/Dhaka", { t: 1, kind, loud: true });
+      assert.ok(title && lines[0] && !/undefined|alert[A-Z]/.test(`${title} ${lines[0]}`), `${lang} ${kind}`);
+    }
+  }
 });

@@ -232,6 +232,136 @@ test("for a server that Binance refuses, a phone looks at the rates and passes t
   assert.deepEqual([store.data.snap.cloud.blind, every.at(-1)], [null, 10]);
 });
 
+/** A phone that is connected to a real server, which can fail in different ways. Its alert has 134 as target. */
+async function linkedPhone(t, { refused = false } = {}) {
+  const p = { now: Date.UTC(2026, 11, 24, 6, 0), rate: 133.5, told: [], fail: () => null, asked: [] };
+  t.mock.method(Date, "now", () => p.now);
+  const w = (p.w = await world({ rate: 133.5 }));
+  w.now = p.now;
+  w.refused = refused;
+  await w.type(1, "/start");
+  await w.type(1, "134");
+  const me = w.miniApp(1);
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const { pathname, search } = new URL(url);
+    p.asked.push(`${init.method} ${pathname.slice(4)}`);
+    const failure = p.fail(p.asked.at(-1));
+    if (failure) return failure;
+    w.now = p.now;
+    const { status, list, ...answer } = await w.api(pathname + search, init.body ? JSON.parse(init.body) : undefined, me, init.method);
+    return Response.json(list ?? answer, { status });
+  });
+  p.store = memory({ link: { url: "https://rates.example", token: "x", bot: "RateTestBot" } });
+  p.place = {
+    store: p.store, start: { lang: "en", zone: "Asia/Dhaka", fiat: "BDT" }, showRate: () => {}, notify: (n) => p.told.push(n.loud ? n.title : `(${n.title})`),
+    every: (minutes) => (p.every = minutes), prefs: { every: 2 }, linkedEvery: () => 10, fetch: async () => Response.json({ code: "000000", data: [offer(p.rate)] }),
+  };
+  const keeper = (p.keeper = new Keeper(p.place));
+  p.state = async () => (await keeper.answer("GET", "/state")).answer;
+  p.pass = async (minutes, step = 2) => {
+    for (let i = 0; i < minutes / step; i++) {
+      p.now += step * 60e3;
+      await keeper.check(true);
+    }
+    return p.told.splice(0);
+  };
+  await p.pass(2);
+  return p;
+}
+
+const usedUp = () => new Response("<h1>Error 1027</h1>", { status: 429 }); // Cloudflare, once a free plan is used up
+
+test("if the server is gone, a device goes on by itself, says so, and passes changes on when it is back", async (t) => {
+  const p = await linkedPhone(t);
+  p.fail = usedUp;
+  assert.deepEqual(await p.pass(8), [], "a short break is no reason to worry anyone");
+  assert.deepEqual(await p.pass(6), ["Your alert server isn't answering"]);
+  const answer = await p.state();
+  assert.deepEqual([answer.alone, answer.watches[0].view.price, answer.watches[0].spec.rules.target.rate, answer.cloud, answer.feed[0].kind], [true, 133.5, 134, null, "alone"]);
+  p.rate = 134.1;
+  assert.deepEqual(await p.pass(2), ["Target reached: 134.10 BDT"], "alerts go on, right here");
+
+  // They change something while the server is away.
+  const [{ id, spec }] = answer.watches;
+  spec.rules.target.rate = 135;
+  await p.keeper.answer("POST", "/watch", { id, spec });
+  await p.keeper.answer("POST", "/watch", { spec: { ...cleanSpec(DEFAULT_SPEC), side: "BUY" } });
+  await p.keeper.answer("POST", "/watch/done", { id });
+  await p.keeper.answer("POST", "/profile", { quiet: { on: true, from: 1, to: 7, target: true } });
+  p.fail = () => null;
+  assert.deepEqual((await p.pass(8)).at(-1), "(Your alert server is back)");
+  assert.deepEqual(p.w.engine.watches(1).map((x) => [x.spec.side, x.spec.rules.target.rate, x.waiting]), [["SELL", 135, true], ["BUY", null, false]]);
+  assert.deepEqual(p.w.engine.user(1).profile.quiet, { on: true, from: 1, to: 7, target: true });
+  const after = await p.state();
+  assert.deepEqual([after.alone, Boolean(after.cloud), "lost" in p.store.data, p.every], [undefined, true, false, 10]);
+
+  // Without internet, nobody blames the server.
+  p.fail = usedUp;
+  p.place.fetch = async () => Promise.reject(new TypeError("offline"));
+  assert.deepEqual(await p.pass(30), []);
+  await p.keeper.answer("POST", "/watch/pause", { id, paused: true });
+  assert.deepEqual(await p.pass(30), []);
+  assert.ok(!p.store.data.lost.alone);
+});
+
+test("a server with hiccups or half broken gives no false news", async (t) => {
+  const p = await linkedPhone(t, { refused: true });
+  // One hiccup in the evening and one in the morning are no reason to say anything.
+  p.fail = usedUp;
+  await p.pass(2);
+  p.now += 9 * HOUR;
+  assert.deepEqual(await p.pass(2), []);
+  p.fail = () => null;
+  assert.deepEqual(await p.pass(4), []);
+  assert.ok(!("lost" in p.store.data));
+
+  // It answers, but can no longer save: one notice, and then the phone stays with what works.
+  p.fail = (path) => (path === "POST /rates" ? Response.json({ error: "broken" }, { status: 500 }) : null);
+  assert.deepEqual(await p.pass(120), ["Your alert server isn't answering"]);
+  assert.equal((await p.state()).watches[0].view.price, 133.5);
+  p.rate = 134.2;
+  assert.deepEqual(await p.pass(4), ["Target reached: 134.20 BDT"]);
+  p.fail = () => null;
+  assert.deepEqual(await p.pass(8), ["Target reached: 134.20 BDT", "(Your alert server is back)"], "and Telegram gets the alert too");
+  // If it goes away again on the same day, a quiet note is enough.
+  p.fail = usedUp;
+  assert.deepEqual((await p.pass(14))[0], "(Your alert server isn't answering)");
+});
+
+test("if the connection breaks while changes are passed on, nothing gets doubled", async (t) => {
+  const p = await linkedPhone(t);
+  p.fail = usedUp;
+  await p.pass(14);
+  const { watches } = await p.state();
+  await p.keeper.answer("POST", "/watch", { spec: { ...cleanSpec(DEFAULT_SPEC), side: "BUY" } });
+  await p.keeper.answer("POST", "/watch", { spec: { ...cleanSpec(DEFAULT_SPEC), asset: "USDC" } });
+  await p.keeper.answer("POST", "/watch/pause", { id: watches[0].id, paused: true });
+  // The answer to the first new alert gets lost, twice.
+  let saves = 0;
+  let lost = 2;
+  const { fetch } = globalThis;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const answer = await fetch(url, init);
+    if (url.endsWith("/watch") && init.method === "POST") saves++;
+    if (url.endsWith("/watch") && init.method === "POST" && lost-- > 0) throw new TypeError("connection lost");
+    return answer;
+  });
+  p.fail = () => null;
+  await p.pass(30);
+  assert.deepEqual(p.w.engine.watches(1).map((x) => [x.spec.side, x.spec.asset, x.paused]), [["SELL", "USDT", true], ["BUY", "USDT", false], ["SELL", "USDC", false]]);
+  assert.equal(saves, 2);
+  assert.equal((await p.state()).alone, undefined);
+
+  // Signed out elsewhere meanwhile: the phone keeps its alerts, each of them once.
+  p.fail = usedUp;
+  await p.pass(14);
+  await p.keeper.answer("POST", "/watch", { spec: { ...cleanSpec(DEFAULT_SPEC), asset: "BTC" } });
+  p.fail = () => Response.json({ error: "signIn" }, { status: 401 });
+  await p.pass(8);
+  const mine = await p.state();
+  assert.deepEqual([mine.alone, mine.watches.map((x) => `${x.spec.side} ${x.spec.asset}`), "link" in p.store.data], [undefined, ["SELL USDT", "BUY USDT", "SELL USDC", "SELL BTC"], false]);
+});
+
 test("another amount after a payment keeps the highs, moved to the rate for that amount", async () => {
   const b = browser({ rate: 134 });
   await b.pass(3);

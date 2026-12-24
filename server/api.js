@@ -75,7 +75,7 @@ async function snapshot(engine, user) {
       url: engine.bot.url,
       calls: user.calls,
       username: user.username,
-      blind: blind && { what: blind.what, fed: blind.fed },
+      blind: blind && { what: blind.what, fed: blind.fed, help: engine.needs(user.id) },
       pushKey: (await engine.pushKeys()).publicKey,
       devices: engine.one("SELECT COUNT(*) AS n FROM push WHERE user = ?", user.id).n,
       browsers: engine.one("SELECT COUNT(*) AS n FROM sessions WHERE user = ?", user.id).n,

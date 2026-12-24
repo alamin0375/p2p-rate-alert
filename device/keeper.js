@@ -13,7 +13,7 @@
 //   prefs           optional: other first settings than DEFAULT_PREFS
 //   quietAlways     optional: show quiet notes even if a server is connected and pop-ups are off
 //   linkedEvery     optional: (prefs) => minutes between looks at the server, normally 2
-import { HOUR, cleanSpec, heldUntil, seriesKey } from "../shared/core.js";
+import { DEFAULT_SPEC, HOUR, cleanSpec, heldUntil, seriesKey } from "../shared/core.js";
 import { describe } from "../shared/alerts.js";
 import { Market, marketUrl, offerUrl } from "../shared/market.js";
 import { alertMessage, doneText } from "../shared/messages.js";
@@ -22,8 +22,15 @@ import { t } from "../shared/words.js";
 import { ApiProblem, cloudApi } from "../app/cloud.js";
 import { DEFAULT_PREFS } from "../app/prefs.js";
 import { LATEST, VERSION, isNewer } from "../app/version.js";
-import { moveAlerts, startLink } from "./connect.js";
+import { isSilent, moveAlerts, passOn, startLink } from "./connect.js";
 import { Local } from "./local.js";
+
+const SILENT = 10 * 60e3; // that long without an answer from its server, and a device goes on by itself
+const TRIES = 4; // and at least that often in a row, because a device sleeps too
+const RETRY = 5 * 60e3; // then it asks this often whether the server is back
+
+/** Does Binance refuse the server, and should this device look at the rates for it? Version 2.2 always wanted that. */
+const wantsHelp = (snap) => Boolean(snap?.cloud?.blind) && snap.cloud.blind.help !== false;
 
 /** Nobody waits for these; a failure only gets logged. */
 export const run = (promise) => promise.catch((e) => console.error(e));
@@ -49,9 +56,9 @@ export class Keeper {
   // -------------------------------------------------------------- Checking
 
   async plan() {
-    const { link, snap } = await this.store.get(["link", "snap"]);
+    const { link, snap, lost } = await this.store.get(["link", "snap", "lost"]);
     const prefs = await this.prefs();
-    await this.place.every(link && !snap?.cloud?.blind ? this.pace(prefs) : prefs.every);
+    await this.place.every(link && !wantsHelp(snap) && !lost ? this.pace(prefs) : prefs.every);
   }
 
   /** Minutes between looks at the server. */
@@ -62,8 +69,9 @@ export class Keeper {
   /** `asked`: somebody wants to see the rate now, and not only what is due. Returns false if nobody answered. */
   async check(online = true, asked = false) {
     await this.place.ready;
-    const { link } = await this.store.get("link");
-    const answered = link ? await this.follow(link, asked).then(() => true, () => false) : await this.local.round(online, asked);
+    const { link, lost } = await this.store.get(["link", "lost"]);
+    const answered = !link || lost?.alone ? await this.local.round(online, asked) : await this.follow(link, asked).then(() => this.found(lost), (e) => this.missed(e, online, lost));
+    if (link && lost?.alone && !asked) await this.lookBack(link, lost);
     await this.showRate();
     if (online) await this.lookForUpdate();
     return answered;
@@ -80,11 +88,9 @@ export class Keeper {
       this.followed = Date.now();
       return this.ask(link, "GET", "/state");
     };
-    let { blind } = snap?.cloud ?? {};
-    if (!blind) {
+    if (!wantsHelp(snap)) {
       const now = await (asked ? this.ask(link, "POST", "/check", {}).catch(latest) : latest()); // a server from version 2.0 has no /check
-      blind = now.cloud?.blind;
-      if (!blind) return;
+      if (!wantsHelp(now)) return;
     }
     const found = await this.help(link, asked);
     if (due || !found) await latest();
@@ -95,7 +101,7 @@ export class Keeper {
   async help(link, asked) {
     const { blind, rates, methods } = await this.ask(link, "GET", `/wanted${asked ? "?now" : ""}`);
     if (!blind) return null;
-    const market = new Market({ fetch: this.place.fetch });
+    const market = new Market({ fetch: this.place.fetch, budget: 40 });
     const found = [];
     for (const { id, spec } of rates) {
       const { offers, skipped } = (await market.offers(cleanSpec(spec)).catch(() => null)) ?? {};
@@ -104,7 +110,11 @@ export class Keeper {
     if (rates.length && !found.length) throw new ApiProblem("binanceDown"); // refused here too, or offline
     const lists = {};
     for (const fiat of methods) lists[fiat] = await market.methods(fiat).catch(() => []);
-    if (found.length || methods.length) await this.ask(link, "POST", "/rates", { rates: found.map(({ id, offers, skipped }) => ({ id, offers, skipped })), methods: lists });
+    const parts = [found.slice(0, 10)];
+    while (parts.length * 10 < found.length) parts.push(found.slice(parts.length * 10, parts.length * 10 + 10));
+    for (const part of parts) {
+      if (part.length || methods.length) await this.ask(link, "POST", "/rates", { rates: part.map(({ id, offers, skipped }) => ({ id, offers, skipped })), methods: lists });
+    }
     return found;
   }
 
@@ -120,6 +130,72 @@ export class Keeper {
       }
     }
     await this.store.set({ snap });
+  }
+
+  // -------------------------------------------------------------- When the server is silent
+
+  // It may have been deleted, or used up its free plan. Then nobody should wait for alerts that never come,
+  // so this device goes on by itself with the same ones, and goes back as soon as the server answers.
+  // `lost` is { since, times } at first and { alone, tried, before } later, with what the server knew last.
+
+  async found(lost) {
+    if (lost) {
+      await this.store.remove("lost");
+      await this.plan();
+    }
+    return true;
+  }
+
+  async missed(problem, online, lost) {
+    if (!isSilent(problem)) {
+      if (!problem.code) console.error(problem);
+      await this.found(lost); // the server did answer, only not what we wanted to hear
+      return false;
+    }
+    if (!online) return false;
+    const now = Date.now();
+    const { since, times } = { since: lost?.since ?? now, times: (lost?.times ?? 0) + 1 };
+    const { snap } = await this.store.get("snap");
+    if (snap && times >= TRIES && now - since >= SILENT && (await this.binanceAnswers(snap))) return this.goAlone(snap, now);
+    await this.store.set({ lost: { since, times } });
+    if (!lost) await this.plan();
+    return false;
+  }
+
+  /** If Binance does not answer either, it is the internet connection, and nobody's fault. */
+  binanceAnswers({ watches }) {
+    const { spec } = watches.find((w) => !w.paused) ?? watches[0] ?? { spec: DEFAULT_SPEC };
+    return new Market({ fetch: this.place.fetch }).offers(cleanSpec(spec)).then(() => true, (e) => e.message.startsWith("http"));
+  }
+
+  async goAlone(snap, now) {
+    const { warned = 0 } = await this.store.get("warned");
+    await this.local.replace(snap);
+    await this.store.set({ lost: { alone: true, tried: now, before: { me: snap.me, watches: snap.watches.map(({ view, ...w }) => w) } }, warned: now });
+    // Once a day is enough for a server that comes and goes.
+    await this.local.say({ t: now, kind: "alone", loud: warned < now - 24 * HOUR });
+    return this.local.round(true, true);
+  }
+
+  /** Is the server back? Then it learns what was changed here in the meantime. */
+  async lookBack(link, lost) {
+    if (lost.tried > Date.now() - RETRY) return;
+    try {
+      const cloud = cloudApi(link.url, `Bearer ${link.token}`);
+      const theirs = await cloud("GET", "/state");
+      const mine = await this.local.api("GET", "/state");
+      await passOn(cloud, lost.before, mine, theirs);
+      // Does everything work again, saving included?
+      await this.follow(link).catch((e) => {
+        if (isSilent(e) || !e.code) throw e;
+      });
+      await this.found(lost);
+      await this.tell({ t: Date.now(), kind: "together", loud: false }, mine.me, false);
+    } catch (e) {
+      if (e.code === "signIn") return this.unlink();
+      if (!e.code) console.error(e);
+      await this.store.set({ lost: { ...lost, tried: Date.now() } });
+    }
   }
 
   /** Once a day. Nothing updates this app by itself, so people should hear about a new version. */
@@ -153,7 +229,7 @@ export class Keeper {
   async arrived(snap) {
     const { told = snap.now, snap: before } = await this.store.get(["told", "snap"]);
     await this.store.set({ snap, told: Math.max(told, snap.feed[0]?.t ?? 0) });
-    if (Boolean(before?.cloud?.blind) !== Boolean(snap.cloud?.blind)) await this.plan();
+    if (wantsHelp(before) !== wantsHelp(snap)) await this.plan();
     const { popups } = await this.prefs();
     const fresh = snap.feed.filter((e) => e.t > told && !e.hush && (popups || (this.place.quietAlways && !e.loud))).slice(0, 3);
     for (const entry of fresh.reverse()) run(this.tell(entry, snap.me, false));
@@ -161,8 +237,8 @@ export class Keeper {
 
   /** What the screens would show right now. */
   async state() {
-    const { link, snap } = await this.store.get(["link", "snap"]);
-    return link ? (snap ?? { watches: [], feed: [], seen: 0, me: this.place.start }) : this.local.api("GET", "/state");
+    const { link, snap, lost } = await this.store.get(["link", "snap", "lost"]);
+    return link && !lost?.alone ? (snap ?? { watches: [], feed: [], seen: 0, me: this.place.start }) : this.local.api("GET", "/state");
   }
 
   async showRate() {
@@ -262,7 +338,7 @@ export class Keeper {
   }
 
   async linked({ url, bot: name }, token) {
-    await this.store.remove("pending");
+    await this.store.remove(["pending", "lost"]);
     const snap = await moveAlerts(cloudApi(url, `Bearer ${token}`), await this.local.api("GET", "/state"));
     await this.store.set({ link: { url, bot: name, token }, snap, told: snap.now });
     await this.plan();
@@ -271,9 +347,9 @@ export class Keeper {
 
   /** Back to checking on this device, with the same alerts as before. */
   async unlink() {
-    const { snap } = await this.store.get("snap");
-    await this.store.remove(["link", "snap", "told"]);
-    if (snap) await this.local.replace(snap);
+    const { snap, lost } = await this.store.get(["snap", "lost"]);
+    await this.store.remove(["link", "snap", "told", "lost"]);
+    if (snap && !lost?.alone) await this.local.replace(snap); // alone, it already has them, with the latest changes
     await this.plan();
   }
 
@@ -282,13 +358,14 @@ export class Keeper {
   async api(method, path, body) {
     await this.place.ready;
     if (this[path]) return (await this[path](body ?? {})) ?? { ok: true };
-    const { link, snap } = await this.store.get(["link", "snap"]);
+    const { link, snap, lost } = await this.store.get(["link", "snap", "lost"]);
     // These two need Binance. If the server is refused there, this device asks itself.
-    const own = !link || (snap?.cloud?.blind && /^\/(preview|methods)\b/.test(path));
+    const own = !link || lost?.alone || (snap?.cloud?.blind && /^\/(preview|methods)\b/.test(path));
     let answer = await (own ? this.local.api(method, path, body) : this.ask(link, method, path, body));
+    if (lost?.alone && answer?.watches) answer = { ...answer, alone: true };
     // A new or changed alert should not have to wait for its first rate.
     const old = (w) => !w.paused && !(w.view.checkedAt > Date.now() - 6 * 60e3);
-    if (link && method === "POST" && answer.cloud?.blind && answer.watches?.some(old)) {
+    if (link && method === "POST" && answer?.cloud?.blind && answer.watches?.some(old)) {
       const shown = await this.help(link).then(() => this.ask(link, "GET", "/state")).catch(() => null);
       if (shown) answer = { ...answer, ...shown };
     }

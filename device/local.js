@@ -154,8 +154,17 @@ export class Local {
   /** Goes on with the alerts and updates of a server this device was connected to. */
   replace({ watches, feed, seen, me: { lang, zone, quiet } }) {
     return this.inTurn(async (me) => {
-      me.watches = watches.map(({ spec, paused, waiting }) => ({ id: ++me.lastId, spec, state: {}, paused, snooze: 0, waiting }));
-      Object.assign(me, { feed, seen, profile: cleanProfile({ lang, zone, quiet }) });
+      me.watches = watches.map(({ id, spec, paused, waiting, snooze = 0 }) => ({ id, spec, state: {}, paused, snooze, waiting }));
+      me.lastId = Math.max(me.lastId, ...watches.map((w) => w.id));
+      Object.assign(me, { feed, seen, down: null, profile: cleanProfile({ lang, zone, quiet }) });
+      await this.save();
+    });
+  }
+
+  /** An update that is not about a rate. */
+  say(entry) {
+    return this.inTurn(async () => {
+      this.tell(entry);
       await this.save();
     });
   }

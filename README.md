@@ -96,7 +96,7 @@ For this you run your own small bot. It lives on Cloudflare, a company that runs
 That's it. Send your bot a number, like `134`, and it tells you when the rate gets there.
 
 > [!IMPORTANT]
-> **Binance doesn't answer every server.** Some places on Cloudflare are refused, and nobody can tell beforehand. Send `/stats` to your bot to find out. If it says that Binance doesn't answer, [connect your phone app or your browser](#connect-the-app-or-the-extension) and keep one of them running: it looks at the rates, and the bot sends the alerts as usual, to your friends too. A phone is best, because it is nearly always on. The bot also keeps trying by itself.
+> **Binance doesn't answer every server.** Some places on Cloudflare are refused, and nobody can tell beforehand. Send `/stats` to your bot to find out. If it says that Binance doesn't answer, [connect your phone app or your browser](#connect-the-app-or-the-extension) and keep one of them running: it looks at the rates, and the bot sends the alerts as usual, to your friends too. A phone is best, because it is nearly always on. While yours is off, friends who have the app or the extension still get their alerts, because their own device looks for them. The bot also keeps trying by itself.
 
 <img src="docs/images/phone.png" alt="Three phone screens: an alert waiting for the next payment, the question which rate you want, and the list of updates">
 
@@ -148,8 +148,9 @@ If you use a bot that belongs to someone else, that person runs the server. They
 | Chrome: the extension is off or gone | Turn on **Developer mode** in `chrome://extensions`. If you moved or deleted the folder, load it again. |
 | Chrome: no pop-ups | Allow notifications for your browser in the settings of your computer. Then try **Settings → Send an important alert**. |
 | "Binance doesn't answer this server" | Connect your phone app or your browser to the bot and keep it running, see [above](#alerts-day-and-night). |
+| "Your alert server isn't answering" | Nothing. The app or the extension goes on by itself, and goes back when the server answers. If the server is gone for good, press **Disconnect** in Settings. |
 | No alerts at all | Is the alert waiting for your next payment? Then tap **I got paid**. |
-| Binance shows a higher rate than the app | Probably it is from a trader who isn't verified. Then look under **Better-looking offers that don't count, and why** on the Rates screen: often it is an offer that doesn't fit your amount. |
+| Binance shows a higher rate than the app | The green card tells you if a better offer doesn't count, and why. If it says nothing, the offer is from a trader who isn't verified: turn on the filter for verified merchants on Binance to compare. |
 | Too many or too few alerts | See [good settings to start with](docs/guide.md#good-settings-to-start-with). |
 | "This server already belongs to another bot" | Someone else connected a bot first, or you used a different one before. Delete the Worker in Cloudflare and deploy it again. |
 
@@ -163,7 +164,7 @@ The app and the extension tell you when there is a new version. What changed is 
 
 **Chrome extension:** [download the new file](https://github.com/alamin0375/p2p-rate-alert/raw/main/download/p2p-rate-alert-extension.zip) and replace the content of your `p2p-rate-alert` folder with it. Then click the round arrow on the extension's card in `chrome://extensions`. Your alerts and settings stay.
 
-**Server:** Cloudflare put a copy of this project into your GitHub account. Open that copy, choose **Add file → Upload files**, and drop in the files of the new version, but leave out `wrangler.jsonc`, which holds your own settings. After you commit, Cloudflare updates the server by itself. Your bot, the people and the alerts stay.
+**Server:** Cloudflare put a copy of this project into your GitHub account. Open that copy, choose **Add file → Upload files**, and drop in the files of the new version, but leave out `wrangler.jsonc`, which holds your own settings. After you commit, Cloudflare tests the new version and updates the server by itself. If a test fails, the bot goes on with the version it has. Your bot, the people and the alerts stay.
 
 ## For developers
 
@@ -187,6 +188,12 @@ npm test
 ```bash
 npm run pack
 ```
+
+```bash
+npm run compare
+```
+
+`npm run compare` looks at the real Binance and tells you whether the app still finds what Binance lists. GitHub does this once a day and sends an e-mail if it doesn't. Cloudflare runs the tests before a new version goes live.
 
 `npm run pack` writes the extension's zip file to `download/`. Run it after every change, because a test checks that this file holds exactly the code in this repository. The Android app in `download/` is the latest release. To deploy the server from the command line, run `npm install`, then `npm run deploy`.
 
