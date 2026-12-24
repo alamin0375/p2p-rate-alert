@@ -27,6 +27,7 @@ export class Local {
     const run = this.queue.then(async () => {
       if (!this.me) {
         this.me = (await this.store.get("me")).me ?? this.firstTime();
+        for (const watch of this.me.watches) watch.spec = cleanSpec(watch.spec); // an older version may not have known everything
         this.me.profile = cleanProfile({ zone: this.start.zone }, this.me.profile); // times follow this device's clock
       }
       return job(this.me);

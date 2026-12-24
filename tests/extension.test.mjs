@@ -274,6 +274,19 @@ test("a paused or barely used version 1 updates too", () => {
   assert.equal(me.profile.lang, "bn");
 });
 
+test("alerts from version 2.0 know the new options after an update", async () => {
+  const b = browser();
+  await b.pass(2);
+  const { me } = b.store.data;
+  delete me.watches[0].spec.when;
+  delete me.watches[0].waiting;
+  for (const rule of Object.values(me.watches[0].spec.rules)) delete rule.call;
+  b.restart();
+  const [watch] = (await b.local.api("GET", "/state")).watches;
+  assert.deepEqual([watch.spec.when, watch.waiting, watch.spec.rules.target.call], ["always", false, false]);
+  assert.deepEqual(await b.pass(1, 134.2), ["peak! 134.2"], "and go on without a break");
+});
+
 test("server addresses are read the way people paste them", () => {
   assert.equal(readAddress("rates.me.workers.dev"), "https://rates.me.workers.dev");
   assert.equal(readAddress(" https://rates.me.workers.dev/setup.html?x=1 "), "https://rates.me.workers.dev");

@@ -24,3 +24,11 @@ export async function extensionFiles() {
   for (const name of ["manifest.json", "LICENSE"]) files[name] = await readFile(join(root, name));
   return files;
 }
+
+/** The pages inside the Android app. android/app/build.gradle copies the same ones. */
+export async function androidFiles() {
+  const files = await read("app", "device", "shared", "android/web");
+  for (const path of Object.keys(files)) if (/^app\/(web\/|web\.js|push\.js|setup\.js)/.test(path)) delete files[path];
+  files.LICENSE = await readFile(join(root, "LICENSE"));
+  return files;
+}

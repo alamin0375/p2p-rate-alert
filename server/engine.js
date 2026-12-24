@@ -62,7 +62,13 @@ export class ApiError extends Error {
   }
 }
 
-const readWatch = (row) => ({ ...row, spec: JSON.parse(row.spec), state: JSON.parse(row.state), paused: Boolean(row.paused), waiting: Boolean(row.waiting) });
+/** An alert saved by an older version may not know everything yet. */
+const readSpec = (text) => {
+  const spec = JSON.parse(text);
+  spec.when ??= DEFAULT_SPEC.when;
+  return spec;
+};
+const readWatch = (row) => ({ ...row, spec: readSpec(row.spec), state: JSON.parse(row.state), paused: Boolean(row.paused), waiting: Boolean(row.waiting) });
 const readUser = (row) => row && { ...row, profile: JSON.parse(row.profile), calls: Boolean(row.calls) };
 
 /** What the database of an older version does not have yet. */

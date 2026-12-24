@@ -182,7 +182,7 @@ npm run pack
 
 `npm run pack` writes the extension's zip file to `download/`. Run it after every change, because a test checks that the downloads hold exactly the code in this repository. To deploy the server from the command line, run `npm install`, then `npm run deploy`.
 
-To try the Android app, open the `android` folder in Android Studio, or run `./gradlew assembleDebug` in it. A release has to be signed with your own key, see `android/app/build.gradle`.
+To try the Android app, open the `android` folder in Android Studio, or run `./gradlew assembleDebug` in it. A release has to be signed with your own key, see `scripts/android-release.sh`.
 
 Ideas and fixes are welcome as issues and pull requests. All texts exist in English and Bangla, so a new text needs both.
 

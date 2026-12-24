@@ -36,13 +36,22 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           PATH="$PATH:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin"
           yes | sdkmanager --install emulator "$IMAGE" > /dev/null
+          export ANDROID_AVD_HOME="$HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd --name test --package "$IMAGE" --device pixel_6
           nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -memory 4096 > emulator.log 2>&1 &
-          timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          sleep 20
+          tail -n 25 emulator.log
+          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
       - name: Try the app
         run: |
           npm install --no-save --silent playwright
           node tests/android/run.mjs
+      - name: What Android said
+        if: failure()
+        run: |
+          tail -n 40 emulator.log
+          timeout 60 adb logcat -d -t 400 | grep -iE "p2pratealert|chromium|AndroidRuntime|watchdog" | tail -n 80
       - uses: actions/upload-artifact@v7
         if: always()
         with:

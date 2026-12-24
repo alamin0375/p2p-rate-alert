@@ -1,6 +1,6 @@
 {
   "name": "p2p-rate-alert",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Tells you when the Binance P2P rate is at its best. No Binance login.",
   "private": true,
   "type": "module",

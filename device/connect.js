@@ -1,5 +1,5 @@
 // Connects this device to an alert server, so the alerts keep running when it is off.
-import { isStandard } from "../shared/core.js";
+import { cleanSpec, isStandard } from "../shared/core.js";
 import { ApiProblem, cloudApi } from "../app/cloud.js";
 
 /** "rates.me.workers.dev" as "https://rates.me.workers.dev" */
@@ -21,7 +21,7 @@ export async function startLink(address, now) {
   return { url, bot: info.bot, code, until: now + 10 * 60e3 };
 }
 
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const same = (a, b) => JSON.stringify(cleanSpec(a)) === JSON.stringify(cleanSpec(b));
 
 /** Takes this device's alerts and settings along. Returns the server's new state. */
 export async function moveAlerts(cloud, mine) {
