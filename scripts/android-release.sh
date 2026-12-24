@@ -8,4 +8,5 @@ cd "$(dirname "$0")/../android"
 : "${ANDROID_KEY_FILE:?is missing}" "${ANDROID_KEY_PASSWORD:?is missing}"
 ./gradlew --quiet assembleRelease
 cp app/build/outputs/apk/release/app-release.apk ../download/p2p-rate-alert.apk
-echo "Built $(ls -la ../download/p2p-rate-alert.apk | awk '{print $5}') bytes"
+cd ..
+RELEASE=1 node --test tests/download.test.mjs
