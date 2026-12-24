@@ -346,9 +346,10 @@ const en = {
   localTgToken: "Bot token",
   localTgOn: "Important alerts also go to {name} on Telegram while this browser runs.",
   localTgFailed: "The last message didn't get through. Check that you haven't stopped the bot, or connect it again.",
-  extTitle: "Chrome extension",
-  extHint: "Shows the rate on your toolbar and pops up alerts on your computer. Install it, then connect it with this address:",
+  extTitle: "Chrome extension and Android app",
+  extHint: "They show the rate on your toolbar or home screen, and alerts right there. Install one, then connect it with this address:",
   extGet: "Get the extension",
+  androidGet: "Get the Android app",
   copyAddress: "Copy address",
 
   // The web page without a sign-in, and the first setup
@@ -745,9 +746,10 @@ const bn = {
   localTgToken: "বট টোকেন",
   localTgOn: "এই ব্রাউজার চালু থাকলে জরুরি অ্যালার্ট টেলিগ্রামে {name}-এর কাছেও যায়।",
   localTgFailed: "শেষ মেসেজটা পৌঁছায়নি। বট বন্ধ করেছেন কি না দেখুন, অথবা আবার যুক্ত করুন।",
-  extTitle: "ক্রোম এক্সটেনশন",
-  extHint: "টুলবারে রেট দেখায় আর কম্পিউটারে অ্যালার্ট পপ-আপ করে। ইনস্টল করে এই ঠিকানা দিয়ে যুক্ত করুন:",
+  extTitle: "ক্রোম এক্সটেনশন ও অ্যান্ড্রয়েড অ্যাপ",
+  extHint: "টুলবারে বা হোম স্ক্রিনে রেট দেখায়, অ্যালার্টও সেখানেই আসে। যেটা চান ইনস্টল করে এই ঠিকানা দিয়ে যুক্ত করুন:",
   extGet: "এক্সটেনশন নিন",
+  androidGet: "অ্যান্ড্রয়েড অ্যাপ নিন",
   copyAddress: "ঠিকানা কপি করুন",
 
   landTitle: "P2P রেট সবচেয়ে ভালো হলেই জানুন",

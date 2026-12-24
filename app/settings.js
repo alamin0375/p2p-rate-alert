@@ -24,7 +24,7 @@ export function settings(app) {
       quietHours(app, me),
       look(app, me),
       tests(app),
-      cloud && app.host.kind !== "extension" && extension(app, cloud),
+      cloud && ["web", "telegram"].includes(app.host.kind) && extension(app, cloud),
       cloud && account(app),
       h("p", { class: "about" }, app.t("about", { version: VERSION })),
     ),
@@ -169,7 +169,7 @@ function extension(app, cloud) {
     app.t("extTitle"),
     h("p", {}, app.t("extHint")),
     h("p", { class: "code" }, cloud.url),
-    row(button(app.t("copyAddress"), () => app.copy(cloud.url), { kind: "outline", lead: "copy" }), link(app.t("extGet"), `${PROJECT}#install-the-chrome-extension`, { kind: "btn text" })),
+    row(button(app.t("copyAddress"), () => app.copy(cloud.url), { kind: "outline", lead: "copy" }), link(app.t("extGet"), `${PROJECT}#install-the-chrome-extension`, { kind: "btn text" }), link(app.t("androidGet"), `${PROJECT}#install-the-android-app`, { kind: "btn text" })),
   );
 }
 

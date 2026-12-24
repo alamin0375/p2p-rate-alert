@@ -1,5 +1,27 @@
 # What's new
 
+## 2.1.0
+
+**An Android app**
+- Works on its own, without a server: it checks the rate in the background and tells you, also when the app is closed.
+- Shows the rate in the notification bar, and on your home screen if you like.
+
+**Only after you get paid**
+- Each alert can run all the time, or only while you have something to sell. Tap **I got paid** to start it and **I sold it** to let it rest. In Telegram, send `/paid 500` and `/sold`.
+- The rate is recorded all the time, so the highs, the lows and the best time of day are there when you need them.
+
+**Is my rate realistic?**
+- Below the rate you want, a note says how likely it is, for example "It got there on 5 of the last 7 days" or "Not quite possible right now". It counts only offers that fit your filters, and suggests a better number if yours is out of reach.
+
+**Call me**
+- Every rule can now be quiet, important, or ring. The phone rings until you look, Chrome repeats the sound, and Telegram rings like a normal call once you have set it up with `/call`.
+
+**Easier to use**
+- New users answer four short questions instead of finding the long form.
+- Changing your filters keeps the chart and the highs.
+- The main card says how good the rate is right now, for example "Better than 87% of the last 7 days".
+- The app and the extension tell you when there is a new version.
+
 ## 2.0.0
 
 **Alerts day and night**
